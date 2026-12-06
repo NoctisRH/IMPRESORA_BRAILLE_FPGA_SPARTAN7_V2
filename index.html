@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plotter Braille · Equipo 3 · Proyecto final</title>
+<meta name="description" content="Interfaz web accesible para la impresora Braille y plotter XY con FPGA AVANXE: texto, voz y OCR a Braille, dibujo desde imágenes y control por Web Serial o Bluetooth.">
+<meta name="theme-color" content="#0c4976">
+<link rel="icon" href="assets/img/favicon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="css/estilo.css">
+</head>
+<body>
+<a class="saltar" href="#principal">Saltar al contenido</a>
+<div class="app">
+
+<header class="barra">
+  <canvas class="nieve" id="nieve-barra" aria-hidden="true"></canvas>
+  <div class="barra-fila">
+    <div class="marca">
+      <span class="pluma" aria-hidden="true">✎</span>
+      <div>
+        <h1>Plotter Braille</h1>
+        <p>Equipo 3 · Proyecto final</p>
+      </div>
+    </div>
+    <ul class="etiquetas" aria-label="Tecnologías">
+      <li>FPGA</li><li>UART</li><li>Bluetooth</li>
+    </ul>
+    <div class="espaciador"></div>
+    <section class="panel-estado" aria-label="Estado de la máquina">
+      <span class="led" id="led" aria-hidden="true"></span>
+      <span class="conn" id="txt-conexion">DESCONECTADO</span>
+      <span class="fase" id="txt-fase">SIN CONEXIÓN</span>
+      <span class="pos" id="txt-posicion">Posición: NO REFERENCIADA</span>
+      <progress id="barra-progreso" max="100" value="0" class="oculto" aria-label="Progreso del trabajo"></progress>
+    </section>
+    <img id="img-personaje" class="personaje desc" src="assets/img/personajes_desconectado.png" alt="">
+    <button type="button" class="btn-stop-global" id="btn-stop-global" aria-keyshortcuts="Alt+0" title="Detener la máquina (Alt+0)">STOP</button>
+  </div>
+  <div class="barra-fila" style="padding-top:0">
+    <div class="herramientas" role="group" aria-label="Accesibilidad">
+      <button type="button" id="tg-voz" aria-pressed="false">Guía por voz</button>
+      <button type="button" id="tg-teto" aria-pressed="true">Avisos de Teto</button>
+      <button type="button" id="tg-contraste" aria-pressed="false">Alto contraste</button>
+      <button type="button" id="tg-texto" aria-pressed="false">Texto grande</button>
+      <button type="button" id="tg-nieve" aria-pressed="true">Nieve</button>
+      <button type="button" id="btn-resumen" aria-keyshortcuts="Alt+R">Decir estado</button>
+      <button type="button" id="btn-atajos">Atajos de teclado</button>
+    </div>
+  </div>
+</header>
+
+<div class="cuerpo">
+<nav class="menu" aria-labelledby="menu-titulo">
+  <canvas class="nieve" id="nieve-menu" aria-hidden="true"></canvas>
+  <h2 id="menu-titulo">PANEL DE CONTROL</h2>
+  <ul>
+    <li><a href="#control" data-sec="control" aria-keyshortcuts="Alt+1"><span class="ico" aria-hidden="true">⌂</span>Control y G-code</a></li>
+    <li><a href="#manual" data-sec="manual" aria-keyshortcuts="Alt+2"><span class="ico" aria-hidden="true">✥</span>Movimiento manual</a></li>
+    <li><a href="#braille" data-sec="braille" aria-keyshortcuts="Alt+3"><span class="ico" aria-hidden="true">⠿</span>Braille</a></li>
+    <li><a href="#dibujo" data-sec="dibujo" aria-keyshortcuts="Alt+4"><span class="ico" aria-hidden="true">✎</span>Dibujo</a></li>
+    <li><a href="#calibracion" data-sec="calibracion" aria-keyshortcuts="Alt+5"><span class="ico" aria-hidden="true">⚙</span>Calibración</a></li>
+    <li><a href="#simulacion" data-sec="simulacion" aria-keyshortcuts="Alt+6"><span class="ico" aria-hidden="true">▶</span>Simulación</a></li>
+    <li><a href="#ayuda" data-sec="ayuda" aria-keyshortcuts="Alt+7"><span class="ico" aria-hidden="true">?</span>Accesibilidad y ayuda</a></li>
+  </ul>
+  <img class="miku" src="assets/img/miku_lateral.webp" alt="">
+</nav>
+
+<main id="principal" tabindex="-1">
+
+<!-- ================= CONTROL ================= -->
+<section id="sec-control" data-seccion="control" aria-labelledby="h-control">
+  <h2 id="h-control">Control y G-code</h2>
+  <p class="intro">Conecta la FPGA, habilita los motores, fija el origen y ejecuta archivos G-code de dibujo.</p>
+
+  <div class="tarjeta">
+    <h3><span class="num" aria-hidden="true">1</span>Comunicación UART</h3>
+    <div class="fila">
+      <div class="campo">
+        <label for="sel-enlace">Tipo de conexión</label>
+        <select id="sel-enlace">
+          <option value="115200">Cable FTDI (115200 baudios)</option>
+          <option value="9600">Bluetooth HC-05 (9600 baudios)</option>
+          <option value="sim">FPGA simulada (sin hardware, para practicar)</option>
+        </select>
+      </div>
+      <button type="button" class="primario" id="btn-conectar">Conectar</button>
+    </div>
+    <p class="ayuda" id="ayuda-enlace">El interruptor S3 de la placa debe coincidir con el enlace elegido. No lo cambies durante un trabajo. El Bluetooth HC-05 debe estar emparejado en el sistema y aparece como un puerto serie más.</p>
+    <p class="peligro oculto" id="sin-webserial">Este navegador no permite Web Serial. Para conectar la máquina usa Chrome o Edge en una computadora. Puedes usar la FPGA simulada para practicar.</p>
+    <div id="botones-sim" class="oculto">
+      <p class="ayuda">Botones físicos simulados de la FPGA:</p>
+      <div class="fila">
+        <button type="button" data-boton="177">B1 · Grabar voz</button>
+        <button type="button" data-boton="178">B2 · Detener y transcribir</button>
+        <button type="button" data-boton="179">B3 · Ejecutar modo activo</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h3><span class="num" aria-hidden="true">2</span>Motores X/Y (TMC2208)</h3>
+    <div class="fila">
+      <button type="button" class="primario" id="btn-habilitar">Habilitar X/Y</button>
+      <button type="button" class="peligro" id="btn-deshabilitar">DESHABILITAR</button>
+      <button type="button" class="peligro" id="btn-stop">STOP</button>
+      <button type="button" id="btn-origen">Fijar origen X=Y=0</button>
+      <button type="button" id="btn-consultar">Consultar</button>
+    </div>
+    <p id="pos-control" class="estado">Posición: NO REFERENCIADA</p>
+  </div>
+
+  <div class="tarjeta">
+    <h3><span class="num" aria-hidden="true">3</span>Ejecutar G-code (G0/G1 X/Y, G90/G91)</h3>
+    <div class="fila">
+      <label class="boton" for="arch-gcode">Abrir archivo .gcode</label>
+      <input type="file" id="arch-gcode" accept=".gcode,.nc,.gco,.txt" class="sr-only">
+      <span id="txt-gcode">Ningún archivo G-code cargado</span>
+    </div>
+    <div class="fila">
+      <div class="campo">
+        <label for="cfg-velocidad">Velocidad de dibujo G-code (0 a 7)</label>
+        <select id="cfg-velocidad" data-cfg="velocidad"></select>
+      </div>
+      <button type="button" class="primario" id="btn-iniciar-cola">Iniciar cola V6</button>
+      <button type="button" class="peligro" id="btn-cancelar-cola">Cancelar cola / STOP</button>
+    </div>
+    <p class="ayuda">Si el archivo tiene M3/M5 se abre en Dibujo. Los archivos M300 (Braille) se abren en la sección Braille. 0 = 200, 7 = 8000 pulsos/s.</p>
+  </div>
+
+  <div class="tarjeta">
+    <h3><span class="num" aria-hidden="true">4</span>Estado y registro</h3>
+    <p id="txt-estado" class="estado" aria-live="polite">Desconectado</p>
+    <div class="fila">
+      <button type="button" id="btn-leer-registro">Leer las últimas 5 entradas</button>
+      <button type="button" id="btn-limpiar-registro">Limpiar registro</button>
+    </div>
+    <pre class="registro" id="registro" tabindex="0" aria-label="Registro de comunicación"></pre>
+  </div>
+</section>
+
+<!-- ================= MANUAL ================= -->
+<section id="sec-manual" data-seccion="manual" aria-labelledby="h-manual" hidden>
+  <h2 id="h-manual">Movimiento manual</h2>
+  <p class="intro">Origen (0,0) abajo a la DERECHA: X+ mueve hacia la IZQUIERDA y Y+ hacia ARRIBA. Con la cruceta enfocada también puedes usar las flechas del teclado.</p>
+  <div class="tarjeta">
+    <h3>Cruceta de movimiento X/Y (JOG)</h3>
+    <div class="cruceta" id="cruceta" role="group" aria-label="Cruceta de movimiento. Flechas del teclado para mover." aria-describedby="ayuda-cruceta">
+      <button type="button" data-jog="1,1">↖ X+ Y+<span class="sr-only">: izquierda y arriba</span></button>
+      <button type="button" data-jog="0,1">▲ Y+<span class="sr-only">: arriba</span></button>
+      <button type="button" data-jog="-1,1">↗ X− Y+<span class="sr-only">: derecha y arriba</span></button>
+      <button type="button" data-jog="1,0">◀ X+<span class="sr-only">: izquierda</span></button>
+      <div class="centro" aria-hidden="true">X / Y</div>
+      <button type="button" data-jog="-1,0">▶ X−<span class="sr-only">: derecha</span></button>
+      <button type="button" data-jog="1,-1">↙ X+ Y−<span class="sr-only">: izquierda y abajo</span></button>
+      <button type="button" data-jog="0,-1">▼ Y−<span class="sr-only">: abajo</span></button>
+      <button type="button" data-jog="-1,-1">↘ X− Y−<span class="sr-only">: derecha y abajo</span></button>
+    </div>
+    <p class="ayuda" id="ayuda-cruceta">Flecha izquierda = X+, flecha derecha = X−, flecha arriba = Y+, flecha abajo = Y−.</p>
+  </div>
+  <div class="tarjeta">
+    <h3>Distancia y velocidad</h3>
+    <div class="rejilla">
+      <div class="campo">
+        <label for="cfg-jog_mm">Avance por pulsación (mm)</label>
+        <input type="number" id="cfg-jog_mm" data-cfg="jog_mm" min="0.05" step="0.05" list="jog-valores">
+        <datalist id="jog-valores"><option value="0.1"><option value="0.25"><option value="0.5"><option value="1"><option value="2"><option value="5"><option value="10"><option value="20"></datalist>
+      </div>
+      <div class="campo">
+        <label for="cfg-velocidad_jog">Velocidad JOG (0 a 7)</label>
+        <select id="cfg-velocidad_jog" data-cfg="velocidad_jog"></select>
+      </div>
+    </div>
+  </div>
+  <div class="tarjeta">
+    <h3>Referencia y seguridad</h3>
+    <p id="pos-manual" class="estado">Posición: NO REFERENCIADA</p>
+    <p class="aviso">Ubica el origen abajo a la derecha. Programa el sentido DIR X correcto en el VHDL (C5) antes de mover físicamente. Sin referencia, el movimiento pide confirmación y no protege frente a los topes.</p>
+    <div class="fila">
+      <button type="button" id="btn-volver-origen">Volver a (0,0) · X/Y simultáneos</button>
+      <button type="button" class="peligro" id="btn-stop-manual">STOP</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= BRAILLE ================= -->
+<section id="sec-braille" data-seccion="braille" aria-labelledby="h-braille" hidden>
+  <h2 id="h-braille">Braille: teclado, voz y documentos</h2>
+  <p class="intro">Escribe, dicta o importa un texto, revisa la vista previa y pulsa Imprimir Braille. El botón físico B3 imprime cuando esta sección está abierta.</p>
+
+  <div class="tarjeta">
+    <h3><span class="num" aria-hidden="true">1</span>Entrada de texto</h3>
+    <div class="fila">
+      <button type="button" id="btn-grabar" aria-keyshortcuts="Alt+G">Grabar voz (inicio)</button>
+      <button type="button" id="btn-detener-voz" aria-keyshortcuts="Alt+T">Detener y transcribir</button>
+      <label class="boton" for="arch-audio">Abrir audio</label>
+      <input type="file" id="arch-audio" accept="audio/*,.wav,.mp3,.m4a,.webm,.flac,.ogg" class="sr-only">
+      <label class="boton" for="arch-doc">Abrir imagen o PDF (OCR)</label>
+      <input type="file" id="arch-doc" accept="image/*,.pdf" class="sr-only">
+      <label class="boton" for="arch-txt">Importar .txt</label>
+      <input type="file" id="arch-txt" accept=".txt,text/plain" class="sr-only">
+    </div>
+    <div class="rejilla">
+      <div class="campo">
+        <label for="sel-motor-voz">Reconocimiento de voz</label>
+        <select id="sel-motor-voz">
+          <option value="navegador">Del navegador (gratis, Chrome o Edge)</option>
+          <option value="gemini">Gemini (requiere tu clave API)</option>
+        </select>
+      </div>
+      <div class="campo" data-gemini>
+        <label for="gemini-clave">Clave API de Gemini</label>
+        <input type="password" id="gemini-clave" autocomplete="off" aria-describedby="ayuda-clave">
+      </div>
+      <div class="campo" data-gemini>
+        <label for="gemini-modelo">Modelo Gemini</label>
+        <input type="text" id="gemini-modelo" list="gemini-modelos" value="gemini-3.5-flash-lite">
+        <datalist id="gemini-modelos"><option value="gemini-3.5-flash-lite"><option value="gemini-3.5-flash"><option value="gemini-3.8-flash"></datalist>
+      </div>
+    </div>
+    <div class="fila" data-gemini>
+      <button type="button" id="btn-modelos">Consultar modelos con mi clave</button>
+      <label class="check"><input type="checkbox" id="gemini-recordar"> Recordar la clave en este navegador</label>
+    </div>
+    <p class="ayuda" id="ayuda-clave" data-gemini>La clave solo se usa desde tu navegador hacia Google; no se guarda en ningún servidor. El audio sale hacia Google para transcribirse.</p>
+    <p id="txt-voz" class="estado" aria-live="polite">Voz: graba y transcribe, o importa un archivo de audio.</p>
+
+    <div class="campo">
+      <label for="editor">Texto a imprimir en Braille</label>
+      <textarea id="editor" rows="6" aria-describedby="ayuda-editor">Hola, mundo 123</textarea>
+    </div>
+    <p class="ayuda" id="ayuda-editor">Solo texto general en español: letras, acentos, ñ, números y puntuación básica. No procesa notación matemática ni musical.</p>
+    <div class="fila">
+      <label class="check"><input type="checkbox" id="perkins" aria-describedby="ayuda-perkins"> Escritura Perkins de 6 teclas</label>
+      <button type="button" id="btn-leer-texto">Leer el texto en voz alta</button>
+    </div>
+    <p class="ayuda" id="ayuda-perkins">Con Perkins activo, en el cuadro de texto pulsa a la vez <kbd>F</kbd> <kbd>D</kbd> <kbd>S</kbd> (puntos 1, 2, 3) y <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> (puntos 4, 5, 6). Espacio, Retroceso y Enter funcionan normal. Atajo: <kbd>Alt</kbd>+<kbd>K</kbd>.</p>
+  </div>
+
+  <div class="tarjeta">
+    <h3><span class="num" aria-hidden="true">2</span>Vista previa e impresión</h3>
+    <div class="fila">
+      <button type="button" id="btn-vista-braille">Generar vista previa</button>
+      <button type="button" class="primario" id="btn-imprimir-braille" aria-keyshortcuts="Alt+I">Imprimir Braille</button>
+      <button type="button" class="peligro" id="btn-cancelar-braille">Cancelar (STOP)</button>
+      <button type="button" id="btn-herr-braille">Confirmar herramienta Braille (sin disparar)</button>
+    </div>
+    <div class="fila">
+      <button type="button" id="btn-exportar-braille">Exportar G-code Braille</button>
+      <label class="boton" for="arch-gcode-braille">Abrir G-code Braille</label>
+      <input type="file" id="arch-gcode-braille" accept=".gcode,.nc,.txt" class="sr-only">
+      <div class="campo">
+        <label for="cfg-velocidad_braille">Velocidad de impresión Braille (0 a 7)</label>
+        <select id="cfg-velocidad_braille" data-cfg="velocidad_braille"></select>
+      </div>
+    </div>
+    <p class="ayuda">Solo usa motores X/Y y punzón; el servo es exclusivo del dibujo. Después de cada pulso espera la recuperación antes de mover. Al terminar bien regresa a (0,0); con STOP o error nunca regresa.</p>
+    <p id="txt-braille" class="estado" aria-live="polite">Sin documento. Revisa dimensiones y referencia.</p>
+    <p id="txt-herr-braille" class="ayuda">Herramienta Braille: sin confirmar.</p>
+
+    <div class="dos-col">
+      <div>
+        <div class="vista lienzo-braille"><canvas id="cv-braille" role="img" aria-label="Vista de la hoja con los puntos Braille"></canvas></div>
+        <div class="fila">
+          <button type="button" id="btn-animar-braille">Animar Braille (sin FPGA)</button>
+          <button type="button" id="btn-detener-anim-braille">Detener animación</button>
+        </div>
+        <p class="ayuda">Vista física: origen (0,0) abajo a la derecha. El espejo para punzonar por el reverso es independiente (Calibración).</p>
+      </div>
+      <div>
+        <h3 class="etq" id="h-celdas" style="font-size:1rem;margin:0 0 6px">Celdas Braille</h3>
+        <div id="celdas" class="unicode-braille celdas" role="listbox" tabindex="0" aria-labelledby="h-celdas" aria-describedby="ayuda-celdas"></div>
+        <p class="ayuda" id="ayuda-celdas">Enfoca las celdas y usa las flechas para recorrerlas una a una: se anuncia el carácter y sus puntos. Inicio y Fin van al principio y al final.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DIBUJO ================= -->
+<section id="sec-dibujo" data-seccion="dibujo" aria-labelledby="h-dibujo" hidden>
+  <h2 id="h-dibujo">Dibujo con plumón: imagen o G-code</h2>
+  <p class="intro">Convierte una imagen en trayectorias, ubícala en la hoja y dibuja con el servo. El botón físico B3 dibuja cuando esta sección está abierta y la herramienta está confirmada.</p>
+  <div class="dib-layout">
+    <div>
+      <div class="tarjeta">
+        <h3><span class="num" aria-hidden="true">1</span>Imagen y G-code</h3>
+        <div class="fila">
+          <label class="boton" for="arch-imagen">Abrir imagen PNG, JPG o BMP</label>
+          <input type="file" id="arch-imagen" accept="image/*" class="sr-only">
+          <label class="boton" for="arch-gcode-dibujo">Abrir G-code de dibujo (M3/M5)</label>
+          <input type="file" id="arch-gcode-dibujo" accept=".gcode,.nc,.tap,.txt" class="sr-only">
+        </div>
+        <p id="txt-archivo-dibujo" class="ayuda">Ninguna imagen o G-code cargado.</p>
+      </div>
+      <div class="tarjeta">
+        <h3><span class="num" aria-hidden="true">2</span>Vectorización</h3>
+        <div class="rejilla">
+          <div class="campo"><label for="cfg-dib_modo">Modo artístico</label><select id="cfg-dib_modo" data-cfg="dib_modo"></select></div>
+          <div class="campo"><label for="cfg-dib_detalle">Detalle</label><select id="cfg-dib_detalle" data-cfg="dib_detalle"><option>bajo</option><option>medio</option><option>alto</option></select></div>
+          <div class="campo"><label for="cfg-dib_orden">Optimizador</label><select id="cfg-dib_orden" data-cfg="dib_orden"></select></div>
+          <div class="campo"><label for="cfg-dib_simplificacion">Simplificación (mm)</label><input type="number" id="cfg-dib_simplificacion" data-cfg="dib_simplificacion" step="0.01" min="0.01"></div>
+          <div class="campo"><label for="cfg-dib_margen">Margen del dibujo (mm)</label><input type="number" id="cfg-dib_margen" data-cfg="dib_margen" step="0.5" min="0"></div>
+          <div class="campo"><label for="cfg-dib_hatch">Rayado (mm)</label><input type="number" id="cfg-dib_hatch" data-cfg="dib_hatch" step="0.1" min="0.2"></div>
+          <div class="campo"><label for="cfg-dib_umbral">Umbral oscuro (0 a 255)</label><input type="number" id="cfg-dib_umbral" data-cfg="dib_umbral" step="1" min="0" max="255"></div>
+        </div>
+        <div class="fila">
+          <button type="button" class="primario" id="btn-procesar">Procesar imagen y generar trayectorias</button>
+          <button type="button" id="btn-exportar-dibujo">Exportar G-code M3/M5</button>
+        </div>
+        <progress id="prog-vector" class="oculto" aria-label="Procesando imagen"></progress>
+      </div>
+      <div class="tarjeta">
+        <h3><span class="num" aria-hidden="true">3</span>Servo del plumón (sin punzón)</h3>
+        <div class="rejilla">
+          <div class="campo"><label for="cfg-dib_servo_arriba">Plumón arriba (°)</label><input type="number" id="cfg-dib_servo_arriba" data-cfg="dib_servo_arriba" min="0" max="180"></div>
+          <div class="campo"><label for="cfg-dib_servo_contacto">Contacto con el papel (°)</label><input type="number" id="cfg-dib_servo_contacto" data-cfg="dib_servo_contacto" min="0" max="180"></div>
+          <div class="campo"><label for="cfg-dib_servo_abajo">Plumón abajo (°)</label><input type="number" id="cfg-dib_servo_abajo" data-cfg="dib_servo_abajo" min="0" max="180"></div>
+        </div>
+        <div class="fila">
+          <button type="button" data-servo="dib_servo_arriba">Subir plumón</button>
+          <button type="button" data-servo="dib_servo_contacto">Probar contacto</button>
+          <button type="button" data-servo="dib_servo_abajo">Bajar plumón</button>
+        </div>
+        <div class="fila">
+          <button type="button" id="btn-herr-dibujo">Confirmar herramienta de dibujo</button>
+        </div>
+        <p id="txt-herr-dibujo" class="ayuda">Herramienta de dibujo: sin confirmar.</p>
+      </div>
+      <div class="tarjeta">
+        <h3><span class="num" aria-hidden="true">4</span>Ejecutar dibujo</h3>
+        <div class="campo"><label for="cfg-dib_velocidad">Velocidad (0 a 7)</label><select id="cfg-dib_velocidad" data-cfg="dib_velocidad"></select></div>
+        <p class="ayuda">Al terminar bien: plumón arriba y regreso automático a (0,0). M300 (Braille) se rechaza aquí.</p>
+        <div class="fila">
+          <button type="button" class="primario" id="btn-iniciar-dibujo" aria-keyshortcuts="Alt+I">Iniciar dibujo</button>
+          <button type="button" class="peligro" id="btn-cancelar-dibujo">Cancelar / STOP</button>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="tarjeta">
+        <h3>Ubicar y dimensionar (mm)</h3>
+        <div class="rejilla">
+          <div class="campo"><label for="dib-x">X desde la derecha</label><input type="number" id="dib-x" step="0.5"></div>
+          <div class="campo"><label for="dib-y">Y desde abajo</label><input type="number" id="dib-y" step="0.5"></div>
+          <div class="campo"><label for="dib-w">Ancho</label><input type="number" id="dib-w" step="0.5" min="0.1"></div>
+          <div class="campo"><label for="dib-h">Alto</label><input type="number" id="dib-h" step="0.5" min="0.1"></div>
+        </div>
+        <div class="fila">
+          <label class="check"><input type="checkbox" id="dib-proporcion" checked> Mantener proporciones</label>
+          <button type="button" id="btn-aplicar-dibujo">Aplicar posición y tamaño</button>
+          <button type="button" id="btn-restaurar-dibujo">Restaurar</button>
+        </div>
+        <p class="ayuda" id="ayuda-lienzo-dibujo">Arrastra el dibujo para moverlo y la esquina naranja para escalarlo. Con teclado: enfoca la vista y usa las flechas (1 mm, con Mayúsculas 5 mm); + y − cambian el tamaño.</p>
+      </div>
+      <div class="fila">
+        <button type="button" id="btn-animar-dibujo">Animar sin FPGA</button>
+        <button type="button" id="btn-detener-anim-dibujo">Detener</button>
+        <button type="button" id="btn-ver-original" aria-pressed="false">Ver original</button>
+        <button type="button" id="btn-ver-resultado" aria-pressed="true">Ver resultado / G-code</button>
+      </div>
+      <p id="txt-dibujo" class="estado" aria-live="polite">Vista previa sin FPGA. Selecciona una imagen o abre un G-code de dibujo.</p>
+      <div class="vista lienzo-dibujo"><canvas id="cv-dibujo" tabindex="0" role="img" aria-label="Vista de la hoja con el dibujo" aria-describedby="ayuda-lienzo-dibujo txt-resumen-dibujo"></canvas></div>
+      <p id="txt-resumen-dibujo" class="ayuda"></p>
+      <details class="tarjeta" id="det-estadisticas">
+        <summary><strong>Estadísticas del optimizador · original contra resultado</strong></summary>
+        <table class="datos" id="tabla-estadisticas"><caption class="sr-only">Comparación de recorridos</caption><tbody></tbody></table>
+        <p class="ayuda" id="nota-estadisticas"></p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ================= CALIBRACIÓN ================= -->
+<section id="sec-calibracion" data-seccion="calibracion" aria-labelledby="h-calibracion" hidden>
+  <h2 id="h-calibracion">Calibración y límites</h2>
+  <p class="intro">Los cambios se guardan en este navegador. STOP o desconectar invalidan la referencia; no hay finales de carrera ni homing.</p>
+  <div class="tarjeta">
+    <h3>Geometría Braille (mm)</h3>
+    <div class="rejilla">
+      <div class="campo"><label for="cfg-separacion_puntos">Distancia entre puntos de la celda</label><input type="number" id="cfg-separacion_puntos" data-cfg="separacion_puntos" step="0.05"></div>
+      <div class="campo"><label for="cfg-avance_celda">Paso entre celdas</label><input type="number" id="cfg-avance_celda" data-cfg="avance_celda" step="0.05"></div>
+      <div class="campo"><label for="cfg-avance_linea">Paso entre renglones</label><input type="number" id="cfg-avance_linea" data-cfg="avance_linea" step="0.1"></div>
+      <div class="campo"><label for="cfg-margen_x">Margen X</label><input type="number" id="cfg-margen_x" data-cfg="margen_x" step="0.5"></div>
+      <div class="campo"><label for="cfg-margen_y">Margen Y</label><input type="number" id="cfg-margen_y" data-cfg="margen_y" step="0.5"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="cfg-invertir_x" data-cfg="invertir_x"> Espejo Braille para punzonar por el reverso (independiente del origen X)</label>
+  </div>
+  <div class="tarjeta">
+    <h3>Área de trabajo y conversión NEMA 17</h3>
+    <div class="rejilla">
+      <div class="campo"><label for="cfg-ancho">Máximo X (mm)</label><input type="number" id="cfg-ancho" data-cfg="ancho" step="0.5"></div>
+      <div class="campo"><label for="cfg-alto">Máximo Y (mm)</label><input type="number" id="cfg-alto" data-cfg="alto" step="0.5"></div>
+      <div class="campo"><label for="cfg-micropasos_x">Micropasos por mm X</label><input type="number" id="cfg-micropasos_x" data-cfg="micropasos_x" step="0.0001"></div>
+      <div class="campo"><label for="cfg-micropasos_y">Micropasos por mm Y</label><input type="number" id="cfg-micropasos_y" data-cfg="micropasos_y" step="0.0001"></div>
+    </div>
+    <p class="aviso">Límite FPGA: 20 000 micropasos por eje desde el origen. El límite efectivo es el menor entre la FPGA y esta configuración.</p>
+  </div>
+  <div class="tarjeta">
+    <h3>Punzón Braille (sin servo)</h3>
+    <div class="rejilla">
+      <div class="campo"><label for="cfg-duracion_punzon">Pulso del solenoide (ms, 1 a 1500)</label><input type="number" id="cfg-duracion_punzon" data-cfg="duracion_punzon" min="1" max="1500"></div>
+      <div class="campo"><label for="cfg-recuperacion_punzon">Espera tras el pulso (ms, 100 a 5000)</label><input type="number" id="cfg-recuperacion_punzon" data-cfg="recuperacion_punzon" min="100" max="5000"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="pulso-largo"> Para pulsos mayores de 50 ms: verifiqué especificaciones y ciclo de trabajo (una vez por sesión)</label>
+    <div class="fila">
+      <button type="button" id="btn-punzon-real">Punzón prueba REAL (FPGA)</button>
+      <button type="button" id="btn-punzon-sim">Simular punzón (sin FPGA)</button>
+    </div>
+    <p id="txt-punzon" class="estado" aria-live="polite">Prueba de punzón: lista para diagnóstico (sin disparar).</p>
+    <p class="aviso">La recuperación empieza al terminar el pulso y bloquea el siguiente movimiento. Valida la retracción real y los límites térmicos de la bobina.</p>
+  </div>
+  <div class="tarjeta">
+    <h3>Calibración mediante medición</h3>
+    <div class="fila">
+      <button type="button" id="btn-asistente">Calcular micropasos/mm desde una medición</button>
+      <button type="button" id="btn-tres-puntos">Calibrar 3 puntos (origen, X+, Y+)</button>
+    </div>
+    <div class="fila">
+      <button type="button" class="primario" id="btn-guardar-config">Guardar configuración</button>
+      <button type="button" id="btn-exportar-config">Exportar configuración (.json)</button>
+      <label class="boton" for="arch-config">Importar configuración</label>
+      <input type="file" id="arch-config" accept=".json,application/json" class="sr-only">
+      <button type="button" id="btn-restablecer-config">Valores predeterminados</button>
+    </div>
+    <p id="txt-config" class="estado" aria-live="polite">Configuración cargada.</p>
+  </div>
+  <details class="tarjeta" id="det-tres">
+    <summary><strong>Calibración de 3 puntos: origen, extremo X+ y extremo Y+</strong></summary>
+    <p class="ayuda">La diagonal no sirve para calibrar cada eje por separado. Usa la cruceta (Movimiento manual) entre pasos. No toques los topes: no hay sensores ni homing. Mantén los motores habilitados.</p>
+    <ol>
+      <li>Coloca el cabezal en la esquina inferior DERECHA segura, fija el origen en Control y pulsa «Registrar origen».</li>
+      <li>Mueve SOLO X+ (hacia la izquierda) hasta el extremo seguro y pulsa «Marcar extremo X+».</li>
+      <li>Regresa a (0,0), mueve SOLO Y+ hasta el extremo seguro y pulsa «Marcar extremo Y+».</li>
+      <li>Regresa a (0,0), escribe las distancias medidas con regla y calcula.</li>
+    </ol>
+    <div class="fila">
+      <button type="button" id="tres-origen">1 · Registrar origen (0,0)</button>
+      <button type="button" id="tres-x">2 · Marcar extremo X+</button>
+      <button type="button" id="tres-y">3 · Marcar extremo Y+</button>
+      <button type="button" id="tres-volver">Regresar a (0,0)</button>
+    </div>
+    <div class="rejilla">
+      <div class="campo"><label for="tres-dx">Distancia real del origen a X+ (mm)</label><input type="number" id="tres-dx" step="0.01"></div>
+      <div class="campo"><label for="tres-dy">Distancia real del origen a Y+ (mm)</label><input type="number" id="tres-dy" step="0.01"></div>
+      <div class="campo"><label for="tres-reserva">Reserva en los extremos positivos (mm)</label><input type="number" id="tres-reserva" step="0.5" value="2"></div>
+    </div>
+    <div class="fila"><button type="button" class="primario" id="tres-calcular">Calcular pasos/mm y guardar el área útil</button></div>
+    <p id="txt-tres" class="estado" aria-live="polite">Paso 1: coloca el cabezal abajo a la derecha y fija el origen.</p>
+  </details>
+</section>
+
+<!-- ================= SIMULACIÓN ================= -->
+<section id="sec-simulacion" data-seccion="simulacion" aria-labelledby="h-simulacion" hidden>
+  <h2 id="h-simulacion">Simulación</h2>
+  <p class="intro">Vista previa del recorrido sin mover motores ni solenoide. Con la FPGA simulada conectada, el cabezal se ve moverse en tiempo real.</p>
+  <div class="fila">
+    <button type="button" id="sim-braille" aria-pressed="true">Ver puntos Braille</button>
+    <button type="button" id="sim-dibujo" aria-pressed="false">Ver dibujo</button>
+    <button type="button" id="sim-gcode" aria-pressed="false">Ver trayectoria G-code</button>
+    <button type="button" class="primario" id="sim-animar">Animar recorrido (sin mover la FPGA)</button>
+    <button type="button" id="sim-detener">Detener</button>
+  </div>
+  <p id="txt-sim" class="estado" aria-live="polite">Vista previa; no mueve motores ni solenoide.</p>
+  <div class="vista lienzo-sim"><canvas id="cv-sim" role="img" aria-label="Simulación del recorrido sobre la hoja" aria-describedby="txt-sim"></canvas></div>
+</section>
+
+<!-- ================= AYUDA ================= -->
+<section id="sec-ayuda" data-seccion="ayuda" aria-labelledby="h-ayuda" hidden>
+  <h2 id="h-ayuda">Accesibilidad y ayuda</h2>
+  <p class="intro">Esta interfaz está pensada para usarse con lector de pantalla, solo con teclado o con la guía por voz integrada.</p>
+  <div class="tarjeta">
+    <h3>Guía rápida para imprimir Braille sin ver la pantalla</h3>
+    <ol>
+      <li>En Control (<kbd>Alt</kbd>+<kbd>1</kbd>) elige el tipo de conexión y pulsa Conectar.</li>
+      <li>Pulsa Habilitar X/Y. Coloca el cabezal abajo a la derecha y pulsa Fijar origen.</li>
+      <li>Ve a Braille (<kbd>Alt</kbd>+<kbd>3</kbd>). Escribe en el cuadro de texto, activa la escritura Perkins o dicta con <kbd>Alt</kbd>+<kbd>G</kbd> y <kbd>Alt</kbd>+<kbd>T</kbd> (o los botones B1 y B2 de la placa).</li>
+      <li>Pulsa Confirmar herramienta Braille una vez y después Imprimir Braille (<kbd>Alt</kbd>+<kbd>I</kbd> o el botón B3 de la placa).</li>
+      <li>Durante la impresión se anuncia el avance cada 10 %. <kbd>Alt</kbd>+<kbd>R</kbd> dice el estado en cualquier momento y <kbd>Alt</kbd>+<kbd>0</kbd> detiene la máquina.</li>
+    </ol>
+  </div>
+  <div class="tarjeta">
+    <h3>Atajos de teclado</h3>
+    <table class="datos" id="tabla-atajos">
+      <caption class="sr-only">Atajos de teclado</caption>
+      <thead><tr><th scope="col">Atajo</th><th scope="col">Acción</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>7</kbd></td><td>Ir a Control, Manual, Braille, Dibujo, Calibración, Simulación o Ayuda</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>0</kbd></td><td>STOP de la máquina</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>G</kbd></td><td>Grabar voz (como B1)</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>Detener y transcribir (como B2)</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>I</kbd></td><td>Imprimir o dibujar según la sección abierta (como B3)</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>R</kbd></td><td>Decir el estado: conexión, posición y avance</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>K</kbd></td><td>Activar o desactivar la escritura Perkins</td></tr>
+        <tr><td>Flechas en la cruceta</td><td>Mover X/Y</td></tr>
+        <tr><td>Flechas en las celdas Braille</td><td>Recorrer celda por celda</td></tr>
+      </tbody>
+    </table>
+    <p class="ayuda">En Mac usa <kbd>Option</kbd> en lugar de <kbd>Alt</kbd>.</p>
+  </div>
+  <div class="tarjeta">
+    <h3>Voz y sonidos</h3>
+    <div class="rejilla">
+      <div class="campo"><label for="sel-voz">Voz de la guía</label><select id="sel-voz"></select></div>
+      <div class="campo"><label for="rng-velocidad-voz">Velocidad de la guía</label><input type="range" id="rng-velocidad-voz" min="0.6" max="1.8" step="0.1" value="1.1"></div>
+    </div>
+    <div class="fila">
+      <button type="button" id="btn-probar-voz">Probar la guía por voz</button>
+      <button type="button" id="btn-probar-teto">Probar avisos de Teto</button>
+    </div>
+    <p class="ayuda">Si usas un lector de pantalla, puedes dejar la guía por voz apagada: los mismos mensajes se anuncian en regiones vivas. Los avisos de Teto suenan al grabar e imprimir.</p>
+  </div>
+  <div class="tarjeta">
+    <h3>Compatibilidad</h3>
+    <ul>
+      <li>Conexión con la máquina: Chrome o Edge de escritorio (Web Serial). El HC-05 debe estar emparejado como puerto serie.</li>
+      <li>Dictado gratuito: Chrome y Edge. Con Gemini funciona en cualquier navegador moderno.</li>
+      <li>La FPGA simulada, la vectorización, la vista previa y la exportación de G-code funcionan en cualquier navegador moderno.</li>
+      <li>STOP por software no reemplaza una parada de emergencia física.</li>
+    </ul>
+  </div>
+</section>
+</main>
+</div>
+
+<footer>
+  <span>Plotter Braille · Equipo 3 · Proyecto final · Web V30</span>
+  <span id="pie-estado">Desconectado</span>
+</footer>
+</div>
+
+<!-- Regiones de anuncio para lectores de pantalla -->
+<div id="anuncio-cortes" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<div id="anuncio-urgente" class="sr-only" role="alert" aria-atomic="true"></div>
+
+<dialog id="dlg" aria-labelledby="dlg-titulo" aria-describedby="dlg-texto">
+  <form method="dialog">
+    <div class="dlg-cab"><h2 id="dlg-titulo">Confirmar</h2></div>
+    <div class="dlg-cuerpo" id="dlg-texto"></div>
+    <div class="dlg-cuerpo oculto" id="dlg-campos"></div>
+    <div class="dlg-pie" id="dlg-pie"></div>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.mjs"></script>
+</body>
+</html>
