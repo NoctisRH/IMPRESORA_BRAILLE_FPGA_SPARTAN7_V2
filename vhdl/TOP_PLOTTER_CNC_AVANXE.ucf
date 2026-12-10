@@ -1,0 +1,30 @@
+# REVISION: pins tomados del UCF del plotter V7ff y del ensayo TMC2208.
+# VERIFICAR placa AVANXE real, orientacion P6, servo, tensiones y tierras.
+NET "clock_50mhz" LOC = "C10" | IOSTANDARD = LVCMOS33;
+NET "reinicio" LOC = "M6" | IOSTANDARD = LVCMOS33;
+NET "uart_tx" LOC = "N3" | IOSTANDARD = LVCMOS33;
+NET "uart_rx" LOC = "N4" | IOSTANDARD = LVCMOS33;
+NET "bt_rx" LOC = "E15" | IOSTANDARD = LVCMOS33 | PULLUP;
+NET "bt_tx" LOC = "A14" | IOSTANDARD = LVCMOS33;
+NET "sel_bluetooth" LOC = "P4" | IOSTANDARD = LVCMOS33;
+NET "led_ocupado" LOC = "R1" | IOSTANDARD = LVCMOS33;
+NET "led_enable_ext" LOC = "R2" | IOSTANDARD = LVCMOS33;
+# Motor X: STEP/DIR/EN. MS1/MS2 cableados directamente a GND (NO FPGA).
+NET "paso_x" LOC = "A6" | IOSTANDARD = LVCMOS33;
+NET "dir_x" LOC = "C7" | IOSTANDARD = LVCMOS33;
+NET "hab_x_n" LOC = "B8" | IOSTANDARD = LVCMOS33;
+# Motor Y: STEP/DIR/EN. MS1/MS2 cableados directamente a GND (NO FPGA).
+NET "paso_y" LOC = "A9" | IOSTANDARD = LVCMOS33;
+NET "dir_y" LOC = "D11" | IOSTANDARD = LVCMOS33;
+NET "hab_y_n" LOC = "E10" | IOSTANDARD = LVCMOS33;
+# PWM al servo: P6 IO10; gate del MOSFET del solenoide: P6 IO11
+NET "servo_pwm" LOC = "B12" | IOSTANDARD = LVCMOS33;
+NET "activar_punzon" LOC = "A11" | IOSTANDARD = LVCMOS33;
+
+# V21: ASIGNA TRES PINES LIBRES DE TU PLACA ANTES DE GENERAR BITSTREAM.
+# No usar pines ocupados por UART, BT, motores, servo o solenoide.
+# Conexion de cada boton: pin FPGA -- boton -- GND; pull-up 3.3 V.
+# Sustituir XXX/YYY/ZZZ por LOC reales verificados en el manual de AVANXE.
+NET "boton_grabar_n" LOC = "H16" | IOSTANDARD = LVCMOS33 | PULLUP;
+NET "boton_detener_n" LOC = "H14" | IOSTANDARD = LVCMOS33 | PULLUP;
+NET "boton_imprimir_n" LOC = "J16" | IOSTANDARD = LVCMOS33 | PULLUP;

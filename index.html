@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plotter Braille · Equipo 3 · Proyecto final</title>
-<meta name="description" content="Interfaz web accesible para la impresora Braille y plotter XY con FPGA AVANXE: texto, voz y OCR a Braille, dibujo desde imágenes y control por Web Serial o Bluetooth.">
+<meta name="description" content="Interfaz web accesible para la impresora Braille y plotter XY con FPGA AVANXE: texto, voz y OCR a Braille en varias hojas, dibujo en relieve, asistente Miku con IA y control por Web Serial o Bluetooth.">
 <meta name="theme-color" content="#0c4976">
 <link rel="icon" href="assets/img/favicon.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -59,9 +59,10 @@
     <li><a href="#control" data-sec="control" aria-keyshortcuts="Alt+1"><span class="ico" aria-hidden="true">⌂</span>Control y G-code</a></li>
     <li><a href="#manual" data-sec="manual" aria-keyshortcuts="Alt+2"><span class="ico" aria-hidden="true">✥</span>Movimiento manual</a></li>
     <li><a href="#braille" data-sec="braille" aria-keyshortcuts="Alt+3"><span class="ico" aria-hidden="true">⠿</span>Braille</a></li>
-    <li><a href="#dibujo" data-sec="dibujo" aria-keyshortcuts="Alt+4"><span class="ico" aria-hidden="true">✎</span>Dibujo</a></li>
+    <li><a href="#dibujo" data-sec="dibujo" aria-keyshortcuts="Alt+4"><span class="ico" aria-hidden="true">✎</span>Dibujo relieve</a></li>
     <li><a href="#calibracion" data-sec="calibracion" aria-keyshortcuts="Alt+5"><span class="ico" aria-hidden="true">⚙</span>Calibración</a></li>
     <li><a href="#simulacion" data-sec="simulacion" aria-keyshortcuts="Alt+6"><span class="ico" aria-hidden="true">▶</span>Simulación</a></li>
+    <li><a href="#miku" data-sec="miku" aria-keyshortcuts="Alt+8"><span class="ico" aria-hidden="true">♪</span>Miku · Asistente IA</a></li>
     <li><a href="#ayuda" data-sec="ayuda" aria-keyshortcuts="Alt+7"><span class="ico" aria-hidden="true">?</span>Accesibilidad y ayuda</a></li>
   </ul>
   <img class="miku" src="assets/img/miku_lateral.webp" alt="">
@@ -94,7 +95,7 @@
       <div class="fila">
         <button type="button" data-boton="177">B1 · Grabar voz</button>
         <button type="button" data-boton="178">B2 · Detener y transcribir</button>
-        <button type="button" data-boton="179">B3 · Ejecutar modo activo</button>
+        <button type="button" data-boton="179">B3 · Imprimir</button>
       </div>
     </div>
   </div>
@@ -143,21 +144,21 @@
 <!-- ================= MANUAL ================= -->
 <section id="sec-manual" data-seccion="manual" aria-labelledby="h-manual" hidden>
   <h2 id="h-manual">Movimiento manual</h2>
-  <p class="intro">Origen (0,0) abajo a la DERECHA: X+ mueve hacia la IZQUIERDA y Y+ hacia ARRIBA. Con la cruceta enfocada también puedes usar las flechas del teclado.</p>
+  <p class="intro">Origen (0,0) ARRIBA a la DERECHA de la hoja: X+ mueve hacia la IZQUIERDA y Y+ hacia ABAJO. Con la cruceta enfocada también puedes usar las flechas del teclado.</p>
   <div class="tarjeta">
     <h3>Cruceta de movimiento X/Y (JOG)</h3>
     <div class="cruceta" id="cruceta" role="group" aria-label="Cruceta de movimiento. Flechas del teclado para mover." aria-describedby="ayuda-cruceta">
-      <button type="button" data-jog="1,1">↖ X+ Y+<span class="sr-only">: izquierda y arriba</span></button>
-      <button type="button" data-jog="0,1">▲ Y+<span class="sr-only">: arriba</span></button>
-      <button type="button" data-jog="-1,1">↗ X− Y+<span class="sr-only">: derecha y arriba</span></button>
+      <button type="button" data-jog="1,-1">↖ X+ Y−<span class="sr-only">: izquierda y arriba</span></button>
+      <button type="button" data-jog="0,-1">▲ Y−<span class="sr-only">: arriba</span></button>
+      <button type="button" data-jog="-1,-1">↗ X− Y−<span class="sr-only">: derecha y arriba</span></button>
       <button type="button" data-jog="1,0">◀ X+<span class="sr-only">: izquierda</span></button>
       <div class="centro" aria-hidden="true">X / Y</div>
       <button type="button" data-jog="-1,0">▶ X−<span class="sr-only">: derecha</span></button>
-      <button type="button" data-jog="1,-1">↙ X+ Y−<span class="sr-only">: izquierda y abajo</span></button>
-      <button type="button" data-jog="0,-1">▼ Y−<span class="sr-only">: abajo</span></button>
-      <button type="button" data-jog="-1,-1">↘ X− Y−<span class="sr-only">: derecha y abajo</span></button>
+      <button type="button" data-jog="1,1">↙ X+ Y+<span class="sr-only">: izquierda y abajo</span></button>
+      <button type="button" data-jog="0,1">▼ Y+<span class="sr-only">: abajo</span></button>
+      <button type="button" data-jog="-1,1">↘ X− Y+<span class="sr-only">: derecha y abajo</span></button>
     </div>
-    <p class="ayuda" id="ayuda-cruceta">Flecha izquierda = X+, flecha derecha = X−, flecha arriba = Y+, flecha abajo = Y−.</p>
+    <p class="ayuda" id="ayuda-cruceta">Flecha izquierda = X+, flecha derecha = X−, flecha arriba = Y−, flecha abajo = Y+. Los botones diagonales mueven X e Y a la vez.</p>
   </div>
   <div class="tarjeta">
     <h3>Distancia y velocidad</h3>
@@ -176,7 +177,7 @@
   <div class="tarjeta">
     <h3>Referencia y seguridad</h3>
     <p id="pos-manual" class="estado">Posición: NO REFERENCIADA</p>
-    <p class="aviso">Ubica el origen abajo a la derecha. Programa el sentido DIR X correcto en el VHDL (C5) antes de mover físicamente. Sin referencia, el movimiento pide confirmación y no protege frente a los topes.</p>
+    <p class="aviso">Ubica el origen en la esquina superior derecha de la hoja. Antes de imprimir comprueba, sin papel ni punzón y con JOG de 1 mm, que Y+ baja y X+ va a la izquierda. Sin referencia, el movimiento pide confirmación y no protege frente a los topes.</p>
     <div class="fila">
       <button type="button" id="btn-volver-origen">Volver a (0,0) · X/Y simultáneos</button>
       <button type="button" class="peligro" id="btn-stop-manual">STOP</button>
@@ -187,7 +188,7 @@
 <!-- ================= BRAILLE ================= -->
 <section id="sec-braille" data-seccion="braille" aria-labelledby="h-braille" hidden>
   <h2 id="h-braille">Braille: teclado, voz y documentos</h2>
-  <p class="intro">Escribe, dicta o importa un texto, revisa la vista previa y pulsa Imprimir Braille. El botón físico B3 imprime cuando esta sección está abierta.</p>
+  <p class="intro">Escribe, dicta o importa un texto, revisa la vista previa y pulsa Imprimir Braille. Si el texto no cabe en una hoja se reparte en varias: al terminar cada hoja la máquina se detiene para cambiar el papel y sigue al pulsar Imprimir o el botón físico B3.</p>
 
   <div class="tarjeta">
     <h3><span class="num" aria-hidden="true">1</span>Entrada de texto</h3>
@@ -261,12 +262,18 @@
 
     <div class="dos-col">
       <div>
+        <div class="fila hojas" role="group" aria-label="Hojas del documento">
+          <button type="button" id="btn-hoja-ant" aria-label="Hoja anterior">◀</button>
+          <span id="txt-hoja" aria-live="polite">Hoja 1 de 1</span>
+          <button type="button" id="btn-hoja-sig" aria-label="Hoja siguiente">▶</button>
+          <button type="button" id="btn-cancelar-documento">Cancelar documento pendiente</button>
+        </div>
         <div class="vista lienzo-braille"><canvas id="cv-braille" role="img" aria-label="Vista de la hoja con los puntos Braille"></canvas></div>
         <div class="fila">
           <button type="button" id="btn-animar-braille">Animar Braille (sin FPGA)</button>
           <button type="button" id="btn-detener-anim-braille">Detener animación</button>
         </div>
-        <p class="ayuda">Vista física: origen (0,0) abajo a la derecha. El espejo para punzonar por el reverso es independiente (Calibración).</p>
+        <p class="ayuda">Vista física desde el punzón: origen (0,0) arriba a la derecha de la hoja (recuadro verde). El texto sale en espejo porque se punzona por el reverso y se lee volteando la hoja.</p>
       </div>
       <div>
         <h3 class="etq" id="h-celdas" style="font-size:1rem;margin:0 0 6px">Celdas Braille</h3>
@@ -279,10 +286,29 @@
 
 <!-- ================= DIBUJO ================= -->
 <section id="sec-dibujo" data-seccion="dibujo" aria-labelledby="h-dibujo" hidden>
-  <h2 id="h-dibujo">Dibujo con plumón: imagen o G-code</h2>
-  <p class="intro">Convierte una imagen en trayectorias, ubícala en la hoja y dibuja con el servo. El botón físico B3 dibuja cuando esta sección está abierta y la herramienta está confirmada.</p>
+  <h2 id="h-dibujo">Dibujo en relieve: imagen, figura o G-code</h2>
+  <p class="intro">Convierte una imagen o una figura en una línea de puntos que se siente al tacto, ubícala en la hoja y punzónala con el mismo punzón del Braille (mismo espejo). También puedes dibujar con plumón y servo. El botón físico B3 imprime cuando esta sección está abierta.</p>
   <div class="dib-layout">
     <div>
+      <div class="tarjeta">
+        <h3><span class="num" aria-hidden="true">0</span>Herramienta y figuras</h3>
+        <div class="rejilla">
+          <div class="campo"><label for="cfg-dib_herramienta">Herramienta</label><select id="cfg-dib_herramienta" data-cfg="dib_herramienta"><option value="relieve">Relieve con punzón (puntos)</option><option value="plumon">Plumón con servo (línea)</option></select></div>
+          <div class="campo" data-relieve><label for="cfg-dib_paso_relieve">Separación entre puntos (mm)</label><input type="number" id="cfg-dib_paso_relieve" data-cfg="dib_paso_relieve" step="0.1" min="0.5" max="20"></div>
+          <div class="campo" data-relieve><label for="cfg-dib_margen_x">Margen del relieve X (mm)</label><input type="number" id="cfg-dib_margen_x" data-cfg="dib_margen_x" step="0.5" min="0"></div>
+          <div class="campo" data-relieve><label for="cfg-dib_margen_y">Margen del relieve Y (mm)</label><input type="number" id="cfg-dib_margen_y" data-cfg="dib_margen_y" step="0.5" min="0"></div>
+        </div>
+        <div class="fila" data-relieve>
+          <button type="button" id="btn-ajustar-hoja">Ajustar a la hoja</button>
+          <button type="button" id="btn-centrar-hoja">Centrar en la hoja</button>
+        </div>
+        <div class="rejilla">
+          <div class="campo"><label for="sel-figura">Figura sin imagen</label><select id="sel-figura"></select></div>
+          <div class="campo"><label for="fig-lado">Tamaño (mm)</label><input type="number" id="fig-lado" value="50" min="5" max="300" step="1"></div>
+        </div>
+        <div class="fila"><button type="button" id="btn-crear-figura">Crear figura</button></div>
+        <p id="txt-relieve" class="ayuda">El relieve usa la hoja y el espejo de Calibración.</p>
+      </div>
       <div class="tarjeta">
         <h3><span class="num" aria-hidden="true">1</span>Imagen y G-code</h3>
         <div class="fila">
@@ -311,7 +337,7 @@
         <progress id="prog-vector" class="oculto" aria-label="Procesando imagen"></progress>
       </div>
       <div class="tarjeta">
-        <h3><span class="num" aria-hidden="true">3</span>Servo del plumón (sin punzón)</h3>
+        <h3><span class="num" aria-hidden="true">3</span>Servo del plumón (solo modo plumón)</h3>
         <div class="rejilla">
           <div class="campo"><label for="cfg-dib_servo_arriba">Plumón arriba (°)</label><input type="number" id="cfg-dib_servo_arriba" data-cfg="dib_servo_arriba" min="0" max="180"></div>
           <div class="campo"><label for="cfg-dib_servo_contacto">Contacto con el papel (°)</label><input type="number" id="cfg-dib_servo_contacto" data-cfg="dib_servo_contacto" min="0" max="180"></div>
@@ -330,7 +356,7 @@
       <div class="tarjeta">
         <h3><span class="num" aria-hidden="true">4</span>Ejecutar dibujo</h3>
         <div class="campo"><label for="cfg-dib_velocidad">Velocidad (0 a 7)</label><select id="cfg-dib_velocidad" data-cfg="dib_velocidad"></select></div>
-        <p class="ayuda">Al terminar bien: plumón arriba y regreso automático a (0,0). M300 (Braille) se rechaza aquí.</p>
+        <p class="ayuda">Relieve: confirma la herramienta Braille (punzón) y empieza en (0,0); cada punto es mover, golpear y esperar la retracción. Plumón: servo arriba/abajo con la cola V6. Al terminar bien regresa a (0,0).</p>
         <div class="fila">
           <button type="button" class="primario" id="btn-iniciar-dibujo" aria-keyshortcuts="Alt+I">Iniciar dibujo</button>
           <button type="button" class="peligro" id="btn-cancelar-dibujo">Cancelar / STOP</button>
@@ -342,7 +368,7 @@
         <h3>Ubicar y dimensionar (mm)</h3>
         <div class="rejilla">
           <div class="campo"><label for="dib-x">X desde la derecha</label><input type="number" id="dib-x" step="0.5"></div>
-          <div class="campo"><label for="dib-y">Y desde abajo</label><input type="number" id="dib-y" step="0.5"></div>
+          <div class="campo"><label for="dib-y">Y desde arriba</label><input type="number" id="dib-y" step="0.5"></div>
           <div class="campo"><label for="dib-w">Ancho</label><input type="number" id="dib-w" step="0.5" min="0.1"></div>
           <div class="campo"><label for="dib-h">Alto</label><input type="number" id="dib-h" step="0.5" min="0.1"></div>
         </div>
@@ -387,6 +413,16 @@
     <label class="check"><input type="checkbox" id="cfg-invertir_x" data-cfg="invertir_x"> Espejo Braille para punzonar por el reverso (independiente del origen X)</label>
   </div>
   <div class="tarjeta">
+    <h3>Hoja de papel</h3>
+    <div class="rejilla">
+      <div class="campo"><label for="sel-formato">Formato</label><select id="sel-formato"><option value="">Personalizada</option></select></div>
+      <div class="campo"><label for="sel-orientacion">Orientación</label><select id="sel-orientacion"><option>Vertical</option><option>Horizontal</option></select></div>
+      <div class="campo"><label for="cfg-hoja_ancho">Ancho de la hoja (mm)</label><input type="number" id="cfg-hoja_ancho" data-cfg="hoja_ancho" step="0.1"></div>
+      <div class="campo"><label for="cfg-hoja_alto">Alto de la hoja (mm)</label><input type="number" id="cfg-hoja_alto" data-cfg="hoja_alto" step="0.1"></div>
+    </div>
+    <p class="ayuda">La esquina superior derecha de la hoja va en el origen (0,0). La hoja no puede ser mayor que el área de trabajo calibrada.</p>
+  </div>
+  <div class="tarjeta">
     <h3>Área de trabajo y conversión NEMA 17</h3>
     <div class="rejilla">
       <div class="campo"><label for="cfg-ancho">Máximo X (mm)</label><input type="number" id="cfg-ancho" data-cfg="ancho" step="0.5"></div>
@@ -429,9 +465,9 @@
     <summary><strong>Calibración de 3 puntos: origen, extremo X+ y extremo Y+</strong></summary>
     <p class="ayuda">La diagonal no sirve para calibrar cada eje por separado. Usa la cruceta (Movimiento manual) entre pasos. No toques los topes: no hay sensores ni homing. Mantén los motores habilitados.</p>
     <ol>
-      <li>Coloca el cabezal en la esquina inferior DERECHA segura, fija el origen en Control y pulsa «Registrar origen».</li>
+      <li>Coloca el cabezal en la esquina superior DERECHA segura, fija el origen en Control y pulsa «Registrar origen».</li>
       <li>Mueve SOLO X+ (hacia la izquierda) hasta el extremo seguro y pulsa «Marcar extremo X+».</li>
-      <li>Regresa a (0,0), mueve SOLO Y+ hasta el extremo seguro y pulsa «Marcar extremo Y+».</li>
+      <li>Regresa a (0,0), mueve SOLO Y+ (hacia abajo) hasta el extremo seguro y pulsa «Marcar extremo Y+».</li>
       <li>Regresa a (0,0), escribe las distancias medidas con regla y calcula.</li>
     </ol>
     <div class="fila">
@@ -446,7 +482,7 @@
       <div class="campo"><label for="tres-reserva">Reserva en los extremos positivos (mm)</label><input type="number" id="tres-reserva" step="0.5" value="2"></div>
     </div>
     <div class="fila"><button type="button" class="primario" id="tres-calcular">Calcular pasos/mm y guardar el área útil</button></div>
-    <p id="txt-tres" class="estado" aria-live="polite">Paso 1: coloca el cabezal abajo a la derecha y fija el origen.</p>
+    <p id="txt-tres" class="estado" aria-live="polite">Paso 1: coloca el cabezal arriba a la derecha y fija el origen.</p>
   </details>
 </section>
 
@@ -465,6 +501,73 @@
   <div class="vista lienzo-sim"><canvas id="cv-sim" role="img" aria-label="Simulación del recorrido sobre la hoja" aria-describedby="txt-sim"></canvas></div>
 </section>
 
+<!-- ================= MIKU ================= -->
+<section id="sec-miku" data-seccion="miku" aria-labelledby="h-miku" hidden>
+  <h2 id="h-miku" class="sr-only">Miku · Asistente IA</h2>
+  <div class="miku-layout">
+    <div>
+      <div class="tarjeta miku-hero">
+        <img src="assets/img/miku_saludo.webp" alt="" width="150" height="167">
+        <div>
+          <p class="miku-titulo" aria-hidden="true">Miku · Asistente IA</p>
+          <p>Háblale o escríbele: prepara Braille, relieve, mueve ejes y más. Para imprimir, tú pulsas el botón.</p>
+          <ul class="chips" aria-label="Estado de Miku">
+            <li id="chip-gemini">Gemini</li><li id="chip-voz">Voz</li><li id="chip-auto">Automático</li>
+          </ul>
+        </div>
+      </div>
+      <div class="tarjeta">
+        <h3>Conversación</h3>
+        <div id="chat" class="chat" role="log" aria-live="polite" aria-label="Conversación con Miku" tabindex="0"></div>
+        <p id="txt-miku" class="ayuda" aria-live="polite">Miku está lista.</p>
+        <div class="fila">
+          <button type="button" class="primario" id="miku-grabar" aria-keyshortcuts="Alt+G">🎤 Grabar (B1)</button>
+          <button type="button" id="miku-detener" aria-keyshortcuts="Alt+T">■ Detener y enviar (B2)</button>
+        </div>
+        <form id="miku-form" class="fila miku-entrada">
+          <label for="miku-texto" class="sr-only">Mensaje para Miku</label>
+          <input type="text" id="miku-texto" autocomplete="off" placeholder="Por ejemplo: escribe «Hola» en Braille, mueve 40 mm en X y 40 en Y…">
+          <button type="submit" class="primario" id="miku-enviar">Enviar</button>
+        </form>
+      </div>
+    </div>
+    <div>
+      <div class="tarjeta">
+        <h3>Imprimir</h3>
+        <p id="miku-armado" class="estado">Nada listo para imprimir.</p>
+        <button type="button" class="primario grande" id="miku-imprimir" aria-keyshortcuts="Alt+I">Imprimir (B3)</button>
+        <p class="ayuda">Imprime lo último que preparó Miku (Braille o relieve). El botón físico B3 hace lo mismo.</p>
+      </div>
+      <div class="tarjeta">
+        <h3>Opciones</h3>
+        <label class="check"><input type="checkbox" id="miku-auto" checked> Modo automático (sin autorizar; imprimir sigue pidiendo el botón)</label>
+        <label class="check"><input type="checkbox" id="miku-usar-gemini" checked> Usar Gemini para entender lo que digo</label>
+        <label class="check"><input type="checkbox" id="miku-voz" checked> Responder con voz</label>
+      </div>
+      <details class="tarjeta">
+        <summary><strong>Voz y Gemini</strong></summary>
+        <div class="rejilla">
+          <div class="campo"><label for="miku-clave">Clave de Gemini</label><input type="password" id="miku-clave" autocomplete="off"></div>
+          <div class="campo"><label for="miku-modelo">Modelo</label><input type="text" id="miku-modelo" list="gemini-modelos" value="gemini-3.5-flash-lite"></div>
+          <div class="campo"><label for="miku-sel-voz">Voz de Miku</label><select id="miku-sel-voz"></select></div>
+          <div class="campo"><label for="miku-tono">Tono</label><input type="range" id="miku-tono" min="0.5" max="2" step="0.1" value="1.5"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="miku-recordar"> Recordar la clave en este navegador</label>
+        <p class="ayuda">Es la misma clave y modelo que usa la sección Braille. La clave solo viaja de tu navegador a Google. La voz usa las voces del sistema (mejor una en español de México).</p>
+        <div class="fila"><button type="button" id="miku-probar-voz">Probar la voz</button></div>
+      </details>
+      <div class="tarjeta">
+        <h3>Acciones</h3>
+        <p id="miku-acciones" class="ayuda">Sin acciones pendientes.</p>
+        <div class="fila">
+          <button type="button" id="miku-aplicar" disabled>Aplicar</button>
+          <button type="button" id="miku-cancelar">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ================= AYUDA ================= -->
 <section id="sec-ayuda" data-seccion="ayuda" aria-labelledby="h-ayuda" hidden>
   <h2 id="h-ayuda">Accesibilidad y ayuda</h2>
@@ -473,9 +576,10 @@
     <h3>Guía rápida para imprimir Braille sin ver la pantalla</h3>
     <ol>
       <li>En Control (<kbd>Alt</kbd>+<kbd>1</kbd>) elige el tipo de conexión y pulsa Conectar.</li>
-      <li>Pulsa Habilitar X/Y. Coloca el cabezal abajo a la derecha y pulsa Fijar origen.</li>
+      <li>Pulsa Habilitar X/Y. Coloca el cabezal arriba a la derecha de la hoja y pulsa Fijar origen.</li>
       <li>Ve a Braille (<kbd>Alt</kbd>+<kbd>3</kbd>). Escribe en el cuadro de texto, activa la escritura Perkins o dicta con <kbd>Alt</kbd>+<kbd>G</kbd> y <kbd>Alt</kbd>+<kbd>T</kbd> (o los botones B1 y B2 de la placa).</li>
       <li>Pulsa Confirmar herramienta Braille una vez y después Imprimir Braille (<kbd>Alt</kbd>+<kbd>I</kbd> o el botón B3 de la placa).</li>
+      <li>Si el documento ocupa varias hojas, al terminar cada una suena «cambio de hoja»: coloca la siguiente y pulsa B3. También puedes pedírselo todo a Miku (<kbd>Alt</kbd>+<kbd>8</kbd>).</li>
       <li>Durante la impresión se anuncia el avance cada 10 %. <kbd>Alt</kbd>+<kbd>R</kbd> dice el estado en cualquier momento y <kbd>Alt</kbd>+<kbd>0</kbd> detiene la máquina.</li>
     </ol>
   </div>
@@ -486,10 +590,11 @@
       <thead><tr><th scope="col">Atajo</th><th scope="col">Acción</th></tr></thead>
       <tbody>
         <tr><td><kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>7</kbd></td><td>Ir a Control, Manual, Braille, Dibujo, Calibración, Simulación o Ayuda</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>8</kbd></td><td>Ir a Miku · Asistente IA</td></tr>
         <tr><td><kbd>Alt</kbd>+<kbd>0</kbd></td><td>STOP de la máquina</td></tr>
-        <tr><td><kbd>Alt</kbd>+<kbd>G</kbd></td><td>Grabar voz (como B1)</td></tr>
-        <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>Detener y transcribir (como B2)</td></tr>
-        <tr><td><kbd>Alt</kbd>+<kbd>I</kbd></td><td>Imprimir o dibujar según la sección abierta (como B3)</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>G</kbd></td><td>Grabar voz (como B1); en Miku, hablarle</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>Detener y transcribir (como B2); en Miku, enviarle lo grabado</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>I</kbd></td><td>Imprimir lo que dejó listo Miku, la hoja pendiente o según la sección abierta (como B3)</td></tr>
         <tr><td><kbd>Alt</kbd>+<kbd>R</kbd></td><td>Decir el estado: conexión, posición y avance</td></tr>
         <tr><td><kbd>Alt</kbd>+<kbd>K</kbd></td><td>Activar o desactivar la escritura Perkins</td></tr>
         <tr><td>Flechas en la cruceta</td><td>Mover X/Y</td></tr>
@@ -524,7 +629,7 @@
 </div>
 
 <footer>
-  <span>Plotter Braille · Equipo 3 · Proyecto final · Web V30</span>
+  <span>Plotter Braille · Equipo 3 · Proyecto final · Web V48</span>
   <span id="pie-estado">Desconectado</span>
 </footer>
 </div>

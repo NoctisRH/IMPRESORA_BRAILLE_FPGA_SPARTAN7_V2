@@ -1,0 +1,13 @@
+pyserial>=3.5
+pillow>=10
+pymupdf>=1.23
+pytesseract>=0.3.10
+google-genai>=1.30
+sounddevice>=0.4.7
+numpy>=1.26
+edge-tts>=7.0
+
+opencv-python>=4.8
+scikit-image>=0.21
+shapely>=2.0,<3
+vpype>=1.13,<2

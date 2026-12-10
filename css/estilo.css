@@ -1,4 +1,4 @@
-/* Plotter Braille · Equipo 3 — estética AVANXE (misma paleta que la app Python V30) */
+/* Plotter Braille · Equipo 3 — estética AVANXE (misma paleta que la app Python V48) */
 :root {
   --page: #eaf5ff; --card: #ffffff; --line: #cfe5f6; --line2: #b5d7ed;
   --ink: #173852; --head: #133b63; --muted: #4d6a82; --blue: #1377bd; --blue-h: #1787c8;
@@ -21,6 +21,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body { font-family: var(--fuente); background: var(--page); color: var(--ink); line-height: 1.5; font-size: 1rem; }
 img { max-width: 100%; }
@@ -166,6 +167,35 @@ footer { background: #dcecf8; color: #36607f; font-size: .85rem; padding: 8px 18
 :root[data-contraste="alto"] footer { background: #000; color: #fff; border-top: 2px solid #fff; }
 kbd { background: #eef6fd; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 6px; padding: 0 6px; font-family: inherit; font-size: .9em; }
 :root[data-contraste="alto"] kbd { background: #000; color: #fff; }
+
+/* ---------- V48: hojas, relieve y Miku ---------- */
+.fila.hojas { align-items: center; margin-bottom: 8px; }
+.fila.hojas #txt-hoja { font-weight: 700; color: var(--head); min-width: 8em; text-align: center; }
+.miku-layout { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(260px, 340px); gap: 18px; align-items: start; }
+.miku-hero { display: flex; gap: 18px; align-items: center; background: linear-gradient(120deg, #ffffff 0%, #e8f9f8 60%, #d6f3f1 100%); }
+:root[data-contraste="alto"] .miku-hero { background: #000; }
+.miku-hero img { width: 150px; height: auto; border-radius: 18px; flex: none; }
+.miku-titulo { font-size: 1.6rem; font-weight: 800; color: var(--head); margin: 0 0 4px; }
+.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 10px 0 0; }
+.chips li { padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: .9rem; background: #e2f2ff; color: #0b5b93; border: 1px solid var(--pill-line); }
+.chips li.verde { background: #e3f7ec; color: #0b7a4a; border-color: #b6e6c9; }
+.chips li.naranja { background: #fff1e3; color: #b25a05; border-color: #f6d2ab; }
+.chips li.apagado { background: #f1f4f7; color: #5c6f80; }
+:root[data-contraste="alto"] .chips li { background: #000; color: #ffef00; border: 2px solid #ffef00; }
+.chat { height: min(46vh, 420px); overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fbfdff; display: flex; flex-direction: column; gap: 10px; }
+:root[data-contraste="alto"] .chat { background: #000; border: 2px solid #fff; }
+.chat .msg { max-width: 86%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat .msg .quien { display: block; font-size: .8rem; font-weight: 800; margin-bottom: 2px; }
+.chat .tu { align-self: flex-end; background: #e2f2ff; border: 1px solid #c4e2fa; }
+.chat .tu .quien { color: #0b5b93; text-align: right; }
+.chat .miku { align-self: flex-start; background: #e8faf7; border: 1px solid #bfeee5; }
+.chat .miku .quien { color: #0f8a78; }
+.chat .sis { align-self: stretch; max-width: 100%; background: none; color: var(--warn); font-style: italic; font-size: .9rem; padding: 0 4px; }
+:root[data-contraste="alto"] .chat .msg { background: #000; border: 2px solid #fff; color: #fff; }
+.miku-entrada { flex-wrap: nowrap; }
+.miku-entrada input { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line2); font: inherit; }
+button.grande { width: 100%; font-size: 1.1rem; padding: 12px; }
+@media (max-width: 1100px) { .miku-layout { grid-template-columns: 1fr; } }
 
 @media (min-width: 821px) { body { overflow: hidden; } }
 @media (max-width: 1100px) {

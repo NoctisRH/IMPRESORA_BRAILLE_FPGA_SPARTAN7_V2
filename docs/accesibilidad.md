@@ -12,7 +12,7 @@ Esta guía explica cómo usar el Plotter Braille sin ver la pantalla. Todo lo qu
 ## Moverse por la página
 
 - El primer enlace es **Saltar al contenido**; el segundo botón es **STOP**.
-- <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>7</kbd> abren Control, Movimiento manual, Braille, Dibujo, Calibración, Simulación y Ayuda. El foco va al título de la sección.
+- <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>7</kbd> abren Control, Movimiento manual, Braille, Dibujo, Calibración, Simulación y Ayuda; <kbd>Alt</kbd>+<kbd>8</kbd> abre a Miku, la asistente con IA. El foco va al título de la sección.
 - <kbd>Alt</kbd>+<kbd>R</kbd> dice el estado: conexión, motores, posición en milímetros y avance del trabajo.
 - <kbd>Alt</kbd>+<kbd>0</kbd> detiene la máquina en cualquier momento.
 - En Mac, usa <kbd>Option</kbd> en lugar de <kbd>Alt</kbd>.
@@ -20,7 +20,7 @@ Esta guía explica cómo usar el Plotter Braille sin ver la pantalla. Todo lo qu
 ## Imprimir Braille paso a paso
 
 1. **Conectar.** En Control, elige el tipo de conexión y pulsa Conectar. Para practicar sin máquina, elige «FPGA simulada».
-2. **Preparar la máquina.** Pulsa Habilitar X/Y. Coloca el cabezal abajo a la derecha y pulsa Fijar origen; se pide confirmación.
+2. **Preparar la máquina.** Pulsa Habilitar X/Y. Coloca el cabezal en la esquina superior derecha de la hoja y pulsa Fijar origen; se pide confirmación. Y+ avanza hacia abajo y X+ hacia la izquierda.
 3. **Escribir el texto.** En Braille hay cuatro formas:
    - Escribir en el cuadro de texto con el teclado normal.
    - Activar **Escritura Perkins** (<kbd>Alt</kbd>+<kbd>K</kbd>) y escribir por puntos: <kbd>F</kbd> <kbd>D</kbd> <kbd>S</kbd> son los puntos 1, 2 y 3, y <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> los puntos 4, 5 y 6. Pulsa las teclas de una celda a la vez y suéltalas: se anuncia la letra. Los signos de mayúscula (puntos 4 6) y de número (puntos 3 4 5 6) funcionan como en Braille.
@@ -28,6 +28,15 @@ Esta guía explica cómo usar el Plotter Braille sin ver la pantalla. Todo lo qu
    - **Abrir un archivo:** texto, audio, imagen o PDF. Las imágenes y los PDF escaneados se leen con OCR.
 4. **Revisar.** «Leer el texto en voz alta» lee el contenido. En **Celdas Braille**, usa las flechas para recorrer cada celda; se anuncian la fila, la celda, el carácter y sus puntos.
 5. **Imprimir.** Pulsa Confirmar herramienta Braille una vez y luego Imprimir Braille, <kbd>Alt</kbd>+<kbd>I</kbd> o el botón B3 de la placa. Se anuncia el avance cada 10 % y, al terminar, suena «Impresión terminada».
+6. **Documentos largos.** Si el texto no cabe en una hoja se reparte en varias. Al terminar cada hoja el cabezal vuelve al origen y suena «Cambio de hoja»: coloca la hoja siguiente y pulsa B3 (o <kbd>Alt</kbd>+<kbd>I</kbd>); suena «Reanudando impresión». Si algo falla a media hoja, al volver a imprimir se ofrece repetir desde esa hoja.
+
+## Miku: pedirlo todo con la voz
+
+En **Miku · Asistente IA** (<kbd>Alt</kbd>+<kbd>8</kbd>) puedes escribir o hablar: B1 (o <kbd>Alt</kbd>+<kbd>G</kbd>) empieza a grabar y B2 (o <kbd>Alt</kbd>+<kbd>T</kbd>) envía lo que dijiste. Ejemplos: «escribe "Hola, buenas tardes" en Braille», «investiga cuatro estados de México y ponlos en Braille», «haz una estrella de 60 mm», «mueve 40 mm en X y 40 en Y», «regresa al origen», «confirma la herramienta».
+
+- La conversación es una región viva: cada respuesta se anuncia y, si está activado «Responder con voz», Miku la dice en voz alta.
+- En modo automático las órdenes se aplican solas, salvo **imprimir** y la **prueba del punzón**: Miku deja la impresión lista y te recuerda pulsar el botón físico B3.
+- Sin clave de Gemini, Miku entiende las órdenes más comunes con reglas locales.
 
 ## Avisos importantes
 

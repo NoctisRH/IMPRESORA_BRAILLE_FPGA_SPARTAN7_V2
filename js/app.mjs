@@ -1,12 +1,14 @@
-// Plotter Braille · Equipo 3 — aplicación web (equivalente a la app Python V30).
+// Plotter Braille · Equipo 3 — aplicación web (equivalente a la app Python V48).
 import { $, $$, anunciar, locutor, confirmar, avisar, dialogo, estado, descargar, leerArchivoTexto } from './ui.mjs';
 import { RATES, CMD, parseGcode, halfAway, LIMITE_FPGA, STATUS, hex } from './protocolo.mjs';
-import { planificar, exportarGcode, importarGcodeBraille, unicodeBraille, celdaATexto, describirPuntos } from './braille.mjs';
+import { planificarPaginas, maxRenglones, puntosRelieve, exportarGcode, importarGcodeBraille, unicodeBraille, celdaATexto, describirPuntos } from './braille.mjs';
 import { importarDibujo, exportarDibujo, validarTrazos, bbox, transformar, medirTrayectorias, formatearReporte, estimarSegundos } from './dibujo.mjs';
 import { Maquina } from './maquina.mjs';
 import { TransporteSerial, FPGASimulada, webSerialDisponible } from './transporte.mjs';
 import { RESOLUCION } from './vectorizar.mjs';
-import { cargar, guardar, validar, DEFAULTS, OPCIONES, geometria, paraMaquina } from './config.mjs';
+import { cargar, guardar, validar, DEFAULTS, OPCIONES, FORMATOS_PAPEL, geometria, paraMaquina } from './config.mjs';
+import { crearFigura, NOMBRES_FIGURAS } from './figuras.mjs';
+import { localPlan, validarTolerante, corregirMovimiento, geminiPlan, respuestaLocal, describirAccion } from './miku.mjs';
 import { vistaBraille, vistaDibujo, hoja, dibujarCabezal, puntosDeMovimientos } from './vistas.mjs';
 import { avisos, GrabadorWav, DictadoNavegador, reconocimientoDisponible, modelosGemini, transcribirGemini } from './voz.mjs';
 import { Nieve } from './nieve.mjs';
@@ -22,15 +24,18 @@ const guardarPrefs = () => localStorage.setItem('plotter_braille_prefs', JSON.st
 const sinRefConfirmado = { valor: false };
 
 // Braille
-let plan = null, planDeGcode = false, textoPlan = null, geoPlan = null, celdaActiva = 0;
+let plan = null, paginas = [], hojaVista = 0, planDeGcode = false, textoPlan = null, geoPlan = null, celdaActiva = 0;
 let animBraille = null;
 // Dibujo
 let dibBase = [], dibBaseBbox = null, dibOriginalBase = [], dibTrazos = [], dibOriginal = [], dibVista = 'resultado';
-let dibAplicadoWH = null, procesando = false, imagenDibujo = null, animDibujo = null, Tdib = null, arrastre = null;
+let dibAplicadoWH = null, procesando = false, imagenDibujo = null, animDibujo = null, Tdib = null, arrastre = null, relieveCache = null;
 // G-code de Control
 let colaGcode = [], simGcodeMovs = [];
 // Voz
-let grabador = null, dictado = null, enIntro = false, transcribiendo = false;
+let grabador = null, dictado = null, enIntro = false, transcribiendo = false, destinoVoz = 'braille';
+// Miku
+let armado = null, mikuPendientes = [], mikuOcupada = false, mikuTurno = 0;
+const mikuHist = [];
 // Progreso
 let ultimoDecil = -1;
 
@@ -72,10 +77,11 @@ function alCambiarConfig(el) {
       anunciar('Cambiaste los micropasos por milímetro: la posición queda no referenciada. Vuelve a fijar el origen.', { urgente: true });
       refrescar();
     }
-    if (['ancho', 'alto', 'margen_x', 'margen_y', 'separacion_puntos', 'avance_celda', 'avance_linea', 'invertir_x'].includes(k)) {
+    if (['ancho', 'alto', 'hoja_ancho', 'hoja_alto', 'margen_x', 'margen_y', 'separacion_puntos', 'avance_celda', 'avance_linea', 'invertir_x'].includes(k)) {
       if (plan && !planDeGcode) prepararBraille({ silencioso: true });
-      redibujarDibujo(); redibujarSim();
     }
+    relieveCache = null; mostrarModoDibujo();
+    redibujarDibujo(); redibujarSim();
   } catch (e) {
     estado('txt-config', e.message, 'error');
     anunciar(e.message, { urgente: true });
@@ -92,11 +98,12 @@ function irA(nombre, { enfocar = true } = {}) {
   if (location.hash !== '#' + nombre) history.replaceState(null, '', '#' + nombre);
   const h = $(`#sec-${nombre} h2`);
   document.title = `${h.textContent} · Plotter Braille`;
-  if (enfocar) { h.tabIndex = -1; h.focus(); }
-  requestAnimationFrame(() => { if (nombre === 'braille') dibujarBraille(); if (nombre === 'dibujo') redibujarDibujo(); if (nombre === 'simulacion') redibujarSim(); });
+  if (enfocar) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  $('#principal').scrollTo?.(0, 0);
+  requestAnimationFrame(() => { if (nombre === 'braille') dibujarBraille(); if (nombre === 'dibujo') redibujarDibujo(); if (nombre === 'simulacion') redibujarSim(); if (nombre === 'miku') bajarChat(); });
 }
 
-const SECCIONES = ['control', 'manual', 'braille', 'dibujo', 'calibracion', 'simulacion', 'ayuda'];
+const SECCIONES = ['control', 'manual', 'braille', 'dibujo', 'calibracion', 'simulacion', 'ayuda', 'miku'];
 document.addEventListener('keydown', (e) => {
   if (!e.altKey || e.ctrlKey || e.metaKey) return;
   const n = /^Digit(\d)$/.exec(e.code);
@@ -114,7 +121,8 @@ document.addEventListener('keydown', (e) => {
 // ======================= barra superior y estado =======================
 function fase() {
   const m = maquina;
-  if (m.impresionBraille) return { texto: 'IMPRIMIENDO BRAILLE', p: m.trabajoBraille.length ? m.pasoBraille / m.trabajoBraille.length : null };
+  if (m.impresionBraille) return { texto: m.trabajoTipo === 'relieve' ? 'IMPRIMIENDO RELIEVE' : m.paginas.length > 1 ? `IMPRIMIENDO HOJA ${m.hojaActual + 1}/${m.paginas.length}` : 'IMPRIMIENDO BRAILLE', p: m.trabajoBraille.length ? m.pasoBraille / m.trabajoBraille.length : null };
+  if (m.esperandoHoja) return { texto: `CAMBIO DE HOJA ${m.hojaActual + 1}/${m.paginas.length}`, p: null };
   if (m.dibujoActivo) return { texto: 'DIBUJANDO', p: m.trazos.length ? m.dibujoIndice / m.trazos.length : null };
   if (m.jobRunning) return { texto: 'EJECUTANDO G-CODE', p: m.progresoCola };
   if (procesando) return { texto: 'PROCESANDO IMAGEN', p: null };
@@ -148,6 +156,11 @@ function refrescar() {
   $('#btn-procesar').disabled = procesando;
   $('#btn-grabar').disabled = ocupadoAudio();
   $('#btn-detener-voz').disabled = !(grabador?.activo || dictado?.activo || enIntro);
+  $('#miku-grabar').disabled = ocupadoAudio() || mikuOcupada;
+  $('#miku-detener').disabled = !(grabador?.activo || dictado?.activo || enIntro);
+  $('#miku-armado').textContent = armado === 'braille' ? '✓ Braille listo · ' + (paginas.length || 1) + (paginas.length > 1 ? ' hojas' : ' hoja') : armado === 'relieve' ? '✓ Relieve listo' : m.esperandoHoja ? `Hoja ${m.hojaActual + 1} de ${m.paginas.length} pendiente` : 'Nada listo para imprimir.';
+  $('#btn-cancelar-documento').hidden = !(m.esperandoHoja || m.hojaInterrumpida !== null);
+  actualizarChips();
   const pausar = m.ocupado || procesando || !prefs.nieve;
   nieves.forEach((n) => { n.pausada = pausar; });
 }
@@ -157,10 +170,12 @@ function decirEstado() {
   const partes = [m.conectado ? `Conectado${fpgaSim ? ' a la FPGA simulada' : ''}` : 'Sin conexión'];
   if (m.conectado) partes.push(m.motoresHabilitados ? 'motores habilitados' : 'motores sin habilitar');
   partes.push(m.positionKnown ? `posición referenciada: X ${mm(m.posX, 'x')} milímetros, Y ${mm(m.posY, 'y')} milímetros` : 'posición no referenciada');
-  if (m.impresionBraille) partes.push(`imprimiendo Braille, punto ${m.pasoBraille} de ${m.trabajoBraille.length}`);
+  if (m.impresionBraille) partes.push(`imprimiendo ${m.trabajoTipo === 'relieve' ? 'relieve' : 'Braille'}, punto ${m.pasoBraille} de ${m.trabajoBraille.length}${m.paginas.length > 1 ? `, hoja ${m.hojaActual + 1} de ${m.paginas.length}` : ''}`);
+  else if (m.esperandoHoja) partes.push(`esperando la hoja ${m.hojaActual + 1} de ${m.paginas.length}: colócala y pulsa B3`);
   else if (m.dibujoActivo) partes.push(`dibujando, trazo ${m.dibujoIndice + 1} de ${m.trazos.length}`);
   else if (f.texto !== 'EN ESPERA' && f.texto !== 'SIN CONEXIÓN') partes.push(f.texto.toLowerCase());
   if (m.herramienta) partes.push(`herramienta confirmada: ${m.herramienta}`);
+  if (armado) partes.push(`${armado === 'braille' ? 'Braille' : 'relieve'} listo para imprimir con B3`);
   const t = partes.join('. ') + '.';
   anunciar(t, { urgente: true });
 }
@@ -200,25 +215,41 @@ maquina.addEventListener('respuesta', ({ detail }) => {
 });
 maquina.addEventListener('progreso', ({ detail }) => {
   const decil = Math.floor((detail.actual / Math.max(1, detail.total)) * 10);
-  if (decil !== ultimoDecil && decil > 0 && decil < 10) { ultimoDecil = decil; anunciar(`${decil * 10} por ciento: ${detail.tipo === 'braille' ? 'punto' : 'trazo'} ${detail.actual} de ${detail.total}.`); }
-  if (detail.tipo === 'braille' && seccion === 'braille' && plan) vistaBraille($('#cv-braille'), cfg.ancho, cfg.alto, plan, detail.actual);
+  if (decil !== ultimoDecil && decil > 0 && decil < 10) { ultimoDecil = decil; anunciar(`${decil * 10} por ciento: ${detail.tipo === 'dibujo' ? 'trazo' : 'punto'} ${detail.actual} de ${detail.total}.`); }
+  if (detail.tipo === 'braille' && seccion === 'braille' && maquina.plan) vistaBraille($('#cv-braille'), cfg.ancho, cfg.alto, maquina.plan, detail.actual, papel());
+  if (detail.tipo === 'relieve' && seccion === 'dibujo') redibujarDibujo(cabezalSim);
   refrescar();
 });
 maquina.addEventListener('trabajo', ({ detail }) => {
   const frases = {
     braille: ['Impresión Braille iniciada', 'Impresión Braille terminada correctamente.', 'Impresión Braille detenida. La posición queda no referenciada.'],
+    relieve: ['Dibujo en relieve iniciado', 'Dibujo en relieve terminado; regresó a (0,0).', 'Dibujo en relieve detenido. La posición queda no referenciada.'],
     dibujo: ['Dibujo iniciado', 'Dibujo terminado correctamente.', 'Dibujo detenido. La posición queda no referenciada.'],
     gcode: ['Cola G-code iniciada', 'Cola G-code terminada correctamente.', 'Cola G-code detenida. La posición queda no referenciada.'],
   }[detail.tipo];
   if (detail.fase === 'inicio') {
     ultimoDecil = 0;
-    anunciar(`${frases[0]}${detail.total ? `: ${detail.total} ${detail.tipo === 'braille' ? 'puntos' : 'trazos'}` : ''}.`);
-    if (detail.tipo !== 'gcode') avisos.reproducir('iniciando_impresion');
+    anunciar(`${frases[0]}${detail.hojas > 1 ? `, hoja ${detail.hoja + 1} de ${detail.hojas}` : ''}${detail.total ? `: ${detail.total} ${detail.tipo === 'dibujo' ? 'trazos' : 'puntos'}` : ''}.`);
+    if (detail.tipo !== 'gcode' && !(detail.hoja > 0)) avisos.reproducir('iniciando_impresion');
+    if (detail.tipo === 'braille') { hojaVista = detail.hoja || 0; if (paginas[hojaVista]) plan = paginas[hojaVista]; construirCeldas(); dibujarBraille(); }
   } else if (detail.fase === 'fin_ok') {
-    anunciar(frases[1], { urgente: true });
+    anunciar(frases[1] + (detail.hojas > 1 ? ` Documento completo: ${detail.hojas} hojas.` : ''), { urgente: true });
     avisos.reproducir('impresion_terminada');
+    if (detail.tipo === 'braille' || detail.tipo === 'relieve') mikuSistema(`${detail.tipo === 'relieve' ? 'Relieve' : 'Braille'} terminado ✓`);
   } else if (detail.fase === 'fallo') {
     anunciar(frases[2], { urgente: true });
+  }
+  refrescar();
+});
+maquina.addEventListener('hoja', ({ detail }) => {
+  if (detail.fase === 'cambio') {
+    hojaVista = detail.hoja; if (paginas[hojaVista]) plan = paginas[hojaVista];
+    construirCeldas(); dibujarBraille();
+    anunciar(`Hoja ${detail.hoja} de ${detail.total} terminada. Coloca la hoja ${detail.hoja + 1} y pulsa Imprimir o B3.`, { urgente: true });
+    avisos.reproducir('cambio_de_hoja');
+  } else if (detail.fase === 'reanudar') {
+    anunciar(`Reanudando impresión: hoja ${detail.hoja + 1} de ${detail.total}.`);
+    avisos.reproducir('reanudando_impresion');
   }
   refrescar();
 });
@@ -281,7 +312,7 @@ async function abrirGcodeControl(archivo) {
 
 async function origen() {
   if (maquina.pending || maquina.jobRunning) return anunciar('Espera a que termine la orden en curso.');
-  if (!(await confirmar('Fijar origen', '¿La herramienta está físicamente en el origen: esquina inferior DERECHA, X=0 Y=0?\nNo existe sensor de homing.'))) return;
+  if (!(await confirmar('Fijar origen', '¿La herramienta está físicamente en el origen: esquina SUPERIOR DERECHA de la hoja, X=0 Y=0?\nNo existe sensor de homing.'))) return;
   sinRefConfirmado.valor = false;
   maquina.fijarOrigen();
 }
@@ -294,7 +325,7 @@ async function jog(dx, dy) {
       sinRefConfirmado.valor = true;
     }
     maquina.jog(dx, dy, cfg.jog_mm);
-    const dir = [dx > 0 ? 'izquierda' : dx < 0 ? 'derecha' : '', dy > 0 ? 'arriba' : dy < 0 ? 'abajo' : ''].filter(Boolean).join(' y ');
+    const dir = [dx > 0 ? 'izquierda' : dx < 0 ? 'derecha' : '', dy > 0 ? 'abajo' : dy < 0 ? 'arriba' : ''].filter(Boolean).join(' y ');
     anunciar(`Moviendo ${cfg.jog_mm} milímetros hacia ${dir}.`);
   } catch (e) { error(e, 'JOG'); }
 }
@@ -308,27 +339,50 @@ async function volverOrigen() {
 }
 
 // ======================= Braille =======================
+const papel = () => [cfg.hoja_ancho, cfg.hoja_alto];
+
 function prepararBraille({ silencioso = false } = {}) {
   try {
     const texto = $('#editor').value;
     if (!texto.trim()) throw new Error('Escribe o importa un texto primero.');
-    const p = planificar(texto, geometria(cfg));
-    maquina.validarPlan(p);
-    plan = p; planDeGcode = false; textoPlan = texto; geoPlan = JSON.stringify(geometria(cfg));
-    const msg = `${p.puntos.length} puntos, ${p.columnas} celdas de ancho y ${p.filas} ${p.filas === 1 ? 'fila' : 'filas'}. Revisa la vista previa antes de imprimir.`;
+    const g = geometria(cfg);
+    const ps = planificarPaginas(texto, g);
+    for (const p of ps) maquina.validarPlan(p);
+    if (maquina.esperandoHoja || maquina.hojaInterrumpida !== null) {
+      if (texto !== textoPlan || JSON.stringify(g) !== geoPlan) { maquina.cancelarDocumento(); anunciar('Cambiaste el texto o la geometría: el documento pendiente se reinicia desde la hoja 1.'); }
+    }
+    paginas = ps; hojaVista = Math.min(hojaVista, ps.length - 1); if (!maquina.esperandoHoja) hojaVista = 0;
+    plan = ps[hojaVista]; planDeGcode = false; textoPlan = texto; geoPlan = JSON.stringify(g);
+    const total = ps.reduce((sum, p) => sum + p.puntos.length, 0);
+    const msg = ps.length === 1
+      ? `${total} puntos, ${plan.columnas} celdas de ancho y ${plan.filas} ${plan.filas === 1 ? 'fila' : 'filas'}. Revisa la vista previa antes de imprimir.`
+      : `${ps.length} hojas, ${total} puntos en total (${maxRenglones(g)} renglones por hoja). Revisa cada hoja con ◀ ▶ antes de imprimir.`;
     estado('txt-braille', msg);
     if (!silencioso) anunciar(msg);
-    construirCeldas(); dibujarBraille(); redibujarSim();
+    construirCeldas(); dibujarBraille(); redibujarSim(); refrescar();
     return true;
   } catch (e) {
-    plan = null; construirCeldas(); dibujarBraille();
+    plan = null; paginas = []; construirCeldas(); dibujarBraille();
     estado('txt-braille', e.message, 'error');
     if (!silencioso) error(e, 'Braille');
     return false;
   }
 }
 
-function dibujarBraille(resaltado = -1) { if (seccion === 'braille') vistaBraille($('#cv-braille'), cfg.ancho, cfg.alto, plan, resaltado); }
+function verHoja(delta) {
+  if (!paginas.length) return anunciar('No hay documento.');
+  hojaVista = Math.max(0, Math.min(paginas.length - 1, hojaVista + delta));
+  plan = paginas[hojaVista];
+  construirCeldas(); dibujarBraille();
+  anunciar(`Hoja ${hojaVista + 1} de ${paginas.length}: ${plan.puntos.length} puntos.`);
+}
+
+function dibujarBraille(resaltado = -1) {
+  const total = paginas.length || (plan ? 1 : 0);
+  $('#txt-hoja').textContent = total ? `Hoja ${hojaVista + 1} de ${total}` : 'Sin hojas';
+  $('#btn-hoja-ant').disabled = hojaVista <= 0; $('#btn-hoja-sig').disabled = hojaVista >= total - 1;
+  if (seccion === 'braille') vistaBraille($('#cv-braille'), cfg.ancho, cfg.alto, plan, resaltado, papel());
+}
 
 function construirCeldas() {
   const cont = $('#celdas');
@@ -381,14 +435,38 @@ async function confirmarPulsoLargo() {
 
 async function imprimirBraille() {
   try {
-    if (maquina.impresionBraille) return anunciar('Ya hay una impresión Braille en curso.');
+    if (maquina.impresionBraille) return anunciar('Ya hay una impresión en curso.');
     const motivo = maquina.motivoNoImprimir();
     if (motivo) throw new Error(motivo);
-    if (!planDeGcode && (!plan || textoPlan !== $('#editor').value || geoPlan !== JSON.stringify(geometria(cfg)))) { if (!prepararBraille({ silencioso: true })) throw new Error($('#txt-braille').textContent); }
     if (!(await confirmarPulsoLargo())) throw new Error('Pulso largo cancelado: primero verifica los límites térmicos y eléctricos del solenoide.');
+    if (!(await confirmarDireccionY())) return;
     detenerAnimaciones();
-    maquina.iniciarBraille(plan);
+    if (maquina.esperandoHoja) {
+      if (!planDeGcode && (textoPlan !== $('#editor').value || geoPlan !== JSON.stringify(geometria(cfg)))) {
+        if (!(await confirmar('Texto modificado', 'Cambiaste el texto o la geometría a mitad del documento.\n¿Empezar de nuevo desde la hoja 1 con los cambios?'))) return;
+        maquina.cancelarDocumento();
+      } else return maquina.continuarDocumento();
+    }
+    if (planDeGcode) return maquina.iniciarDocumento([plan], 0);
+    if (!plan || textoPlan !== $('#editor').value || geoPlan !== JSON.stringify(geometria(cfg))) { if (!prepararBraille({ silencioso: true })) throw new Error($('#txt-braille').textContent); }
+    let desde = 0;
+    const h = maquina.hojaInterrumpida;
+    if (h !== null && h > 0 && h < paginas.length) {
+      const r = await dialogo({ titulo: 'Continuar documento', texto: `La impresión se detuvo en la hoja ${h + 1} de ${paginas.length}.`,
+        botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Empezar desde la hoja 1', valor: 0 }, { texto: `Reimprimir desde la hoja ${h + 1} (papel nuevo)`, valor: h, clase: 'primario' }] });
+      if (r?.valor === null || r?.valor === undefined) return;
+      desde = r.valor;
+    }
+    maquina.iniciarDocumento(paginas, desde);
   } catch (e) { estado('txt-braille', e.message, 'error'); error(e, 'Impresión Braille'); }
+}
+
+let direccionYComprobada = false;
+async function confirmarDireccionY() {
+  if (direccionYComprobada || fpgaSim) return true;
+  const ok = await confirmar('Confirmación de origen y motor Y', 'Desde la V31 el origen (0,0) está ARRIBA a la DERECHA de la hoja y Y+ avanza hacia ABAJO.\n\n¿Comprobaste con JOG de 1 mm, sin papel ni punzón, que Y+ BAJA y X+ va a la izquierda, y el cabezal está en la esquina superior derecha de la hoja?');
+  if (ok) direccionYComprobada = true;
+  return ok;
 }
 
 function animarBrailleLocal() {
@@ -408,7 +486,7 @@ async function abrirGcodeBraille(archivo) {
   try {
     const { plan: p, ms } = importarGcodeBraille(await leerArchivoTexto(archivo), geometria(cfg));
     maquina.validarPlan(p);
-    plan = p; planDeGcode = true;
+    plan = p; paginas = [p]; hojaVista = 0; planDeGcode = true; maquina.cancelarDocumento();
     if (ms !== null) { cfg = { ...cfg, duracion_punzon: ms }; guardar(cfg); mostrarConfig(); }
     construirCeldas(); dibujarBraille(); redibujarSim();
     const msg = `G-code Braille cargado: ${p.puntos.length} puntos. Revisa la vista previa.`;
@@ -463,7 +541,9 @@ async function botonB1(desdeFpga = false) {
   const motor = $('#sel-motor-voz').value;
   if (motor === 'gemini' && !$('#gemini-clave').value.trim()) return error(new Error('Introduce tu clave de Gemini o elige el reconocimiento del navegador.'), 'Voz');
   if (motor === 'navegador' && !reconocimientoDisponible()) return error(new Error('Este navegador no tiene dictado integrado. Usa Chrome o Edge, o elige Gemini.'), 'Voz');
-  if (desdeFpga && seccion !== 'braille') irA('braille', { enfocar: false });
+  destinoVoz = seccion === 'miku' ? 'miku' : 'braille';
+  if (desdeFpga && destinoVoz === 'braille' && seccion !== 'braille') irA('braille', { enfocar: false });
+  if (destinoVoz === 'miku') mikuEstado('Escucha el aviso… la grabación empieza al terminar.');
   enIntro = true; refrescar();
   estado('txt-voz', 'Escucha el aviso… la grabación empieza al terminar.');
   locutor.callar();
@@ -479,6 +559,7 @@ async function botonB1(desdeFpga = false) {
       await grabador.iniciar();
     }
     estado('txt-voz', 'Grabando en español. Pulsa Detener y transcribir (B2 o Alt+T).');
+    if (destinoVoz === 'miku') mikuEstado('Grabando… pulsa Detener y enviar (B2).');
   } catch (e) { grabador = null; dictado = null; error(e, 'Micrófono'); }
   refrescar();
 }
@@ -488,7 +569,8 @@ async function botonB2() {
   if (dictado?.activo) {
     const texto = await dictado.detener(); dictado = null; refrescar();
     avisos.reproducir('finalizando_grabacion');
-    if (!texto) return estado('txt-voz', 'No se reconoció ninguna frase. Intenta de nuevo.', 'error');
+    if (!texto) { if (destinoVoz === 'miku') mikuEstado('No te escuché bien. Intenta de nuevo.'); return estado('txt-voz', 'No se reconoció ninguna frase. Intenta de nuevo.', 'error'); }
+    if (destinoVoz === 'miku') return mikuEnviar(texto);
     return recibirTexto(texto, 'Dictado recibido. Corrige el texto antes de convertirlo a Braille.');
   }
   if (grabador?.activo) {
@@ -506,6 +588,7 @@ async function transcribir(blob, nombre) {
   transcribiendo = true; refrescar();
   try {
     const texto = await transcribirGemini(blob, $('#gemini-clave').value, $('#gemini-modelo').value, (m) => estado('txt-voz', m), nombre);
+    if (destinoVoz === 'miku') { destinoVoz = 'braille'; transcribiendo = false; refrescar(); return mikuEnviar(texto); }
     recibirTexto(texto, 'Transcripción recibida. Corrige el texto antes de convertirlo a Braille.');
   } catch (e) { estado('txt-voz', 'Falló la transcripción: ' + e.message, 'error'); error(e, 'Transcripción de voz'); }
   finally { transcribiendo = false; refrescar(); }
@@ -519,13 +602,16 @@ function recibirTexto(texto, aviso) {
 }
 
 function botonB3(desdeFpga = false) {
-  if (ocupadoAudio()) { maquina.log('Botón Imprimir ignorado: grabación o transcripción en curso.'); return anunciar('Espera a que termine la grabación o transcripción.'); }
+  if (ocupadoAudio() || mikuOcupada) { maquina.log('Botón Imprimir ignorado: grabación, transcripción o Miku en curso.'); return anunciar('Espera a que termine la grabación o Miku.'); }
+  if (armado) return imprimirArmado();
+  if (maquina.esperandoHoja) return imprimirBraille();
   if (seccion === 'braille') return imprimirBraille();
   if (seccion === 'dibujo') {
-    if (maquina.herramienta !== 'dibujo') { const t = 'Confirma primero la herramienta de dibujo desde la interfaz.'; estado('txt-dibujo', t, 'error'); return anunciar(t, { urgente: true }); }
+    const herr = cfg.dib_herramienta === 'relieve' ? 'braille' : 'dibujo';
+    if (maquina.herramienta !== herr) { const t = herr === 'braille' ? 'Confirma primero la herramienta Braille (punzón) para el relieve.' : 'Confirma primero la herramienta de dibujo desde la interfaz.'; estado('txt-dibujo', t, 'error'); return anunciar(t, { urgente: true }); }
     return iniciarDibujo();
   }
-  const t = 'Botón Imprimir: abre antes la sección Braille o Dibujo.';
+  const t = 'Botón Imprimir: no hay nada listo. Pídeselo a Miku o abre la sección Braille o Dibujo.';
   maquina.log(t); anunciar(t, { urgente: desdeFpga });
 }
 
@@ -539,8 +625,9 @@ worker.onmessage = ({ data }) => {
   if (data.tipo === 'error') { estado('txt-dibujo', 'No se pudieron generar trayectorias: ' + data.mensaje, 'error'); return error(new Error(data.mensaje), 'Vectorización'); }
   if (maquina.impresionBraille || maquina.dibujoActivo) return estado('txt-dibujo', 'Procesamiento terminado; no se aplicó porque hay una impresión activa.');
   try { validarTrazos(data.trazos, cfg.ancho, cfg.alto, cfg.micropasos_x, cfg.micropasos_y); } catch (e) { return error(e, 'Vectorización'); }
-  dibBase = data.trazos; dibOriginalBase = data.base; dibVista = 'resultado';
+  [dibBase, dibOriginalBase] = voltear(data.trazos, data.base); dibVista = 'resultado';
   inicializarEditor();
+  if (cfg.dib_herramienta === 'relieve') ubicarRelieve(!cabeEnUtil());
   const v = dibTrazos.reduce((s, t) => s + t.length, 0);
   const msg = `${dibTrazos.length} trazos y ${v} vértices en ${(data.ms / 1000).toFixed(1)} s. Listo para simular o dibujar.`;
   estado('txt-dibujo', msg, 'exito'); anunciar(msg);
@@ -571,7 +658,7 @@ function procesarImagen() {
   anunciar('Procesando imagen.');
   idProceso++;
   worker.postMessage({ id: idProceso, imagen: { width: img.width, height: img.height, data: img.data }, parametros: {
-    ancho_mm: cfg.ancho, alto_mm: cfg.alto, modo: cfg.dib_modo, simplificacion_mm: cfg.dib_simplificacion, margen_mm: cfg.dib_margen,
+    ancho_mm: cfg.hoja_ancho, alto_mm: cfg.hoja_alto, modo: cfg.dib_modo, simplificacion_mm: cfg.dib_simplificacion, margen_mm: cfg.dib_margen,
     separacion_sombreado_mm: cfg.dib_hatch, umbral_sombreado: cfg.dib_umbral, separacion_relleno_mm: cfg.dib_pasos_relleno,
     umbral_relleno: cfg.dib_umbral, orden: cfg.dib_orden, max_trazos: 8000, max_puntos: 160000 } }, [img.data.buffer]);
 }
@@ -585,6 +672,14 @@ async function cargarGcodeDibujo(texto, nombre) {
   inicializarEditor();
   const msg = `Importados ${t.length} trazos de dibujo. M3/M5 convertidos a servo.`;
   estado('txt-dibujo', msg); anunciar(msg);
+}
+
+/** La imagen llega con Y hacia arriba; en V31+ Y crece hacia abajo: se voltea dentro de su caja para verse derecha. */
+function voltear(...grupos) {
+  let y1 = Infinity, y2 = -Infinity;
+  for (const g of grupos) for (const t of g || []) for (const [, y] of t) { y1 = Math.min(y1, y); y2 = Math.max(y2, y); }
+  const k = y1 + y2;
+  return grupos.map((g) => (g || []).map((t) => t.map(([x, y]) => [x, k - y])));
 }
 
 function inicializarEditor() {
@@ -612,6 +707,7 @@ function aplicarEditor({ mostrarError = true, metricas = true } = {}) {
     validarTrazos(nuevos, cfg.ancho, cfg.alto, cfg.micropasos_x, cfg.micropasos_y);
     dibTrazos = nuevos; dibAplicadoWH = [w, h];
     dibOriginal = dibOriginalBase.length ? transformar(dibOriginalBase, dibBaseBbox, x, y, w, h) : [];
+    relieveCache = null;
     if (metricas) { detenerAnimaciones(); actualizarEstadisticas(); }
     redibujarDibujo(); redibujarSim();
     if (metricas) estado('txt-dibujo', `Dibujo en X=${x.toFixed(1)}, Y=${y.toFixed(1)} mm; tamaño ${w.toFixed(1)} × ${h.toFixed(1)} mm.`);
@@ -628,14 +724,75 @@ function actualizarEstadisticas() {
   $('#nota-estadisticas').textContent = `${nota} Tiempo aproximado a la velocidad ${cfg.dib_velocidad}: ${Math.round(seg / 60)} min. (*) Incluye la salida desde (0,0) y el regreso.`;
   const [x1, y1, x2, y2] = bbox(dibTrazos);
   $('#txt-resumen-dibujo').textContent = dibTrazos.length
-    ? `Resumen: ${final.trazos} trazos, ${Math.round(final.tinta_mm)} mm de tinta. Ocupa de X ${x1.toFixed(0)} a ${x2.toFixed(0)} mm desde la derecha y de Y ${y1.toFixed(0)} a ${y2.toFixed(0)} mm desde abajo, en una hoja de ${cfg.ancho} × ${cfg.alto} mm.`
+    ? `Resumen: ${final.trazos} trazos, ${Math.round(final.tinta_mm)} mm de línea. Ocupa de X ${x1.toFixed(0)} a ${x2.toFixed(0)} mm desde la derecha y de Y ${y1.toFixed(0)} a ${y2.toFixed(0)} mm desde arriba, en una hoja de ${cfg.hoja_ancho} × ${cfg.hoja_alto} mm.` + resumenRelieve()
     : '';
 }
 
 function redibujarDibujo(cabezal = null) {
   if (seccion !== 'dibujo') return;
   const original = dibVista === 'original' && dibOriginal.length;
-  Tdib = vistaDibujo($('#cv-dibujo'), cfg.ancho, cfg.alto, original ? dibOriginal : dibTrazos, { marco: !original, original, cabezal });
+  const rel = cfg.dib_herramienta === 'relieve';
+  let pts = null;
+  if (rel && !original) { try { pts = relieveFisico(); } catch { pts = null; } }
+  Tdib = vistaDibujo($('#cv-dibujo'), cfg.ancho, cfg.alto, original ? dibOriginal : dibTrazos, { marco: !original, original, cabezal, papel: papel(),
+    util: rel ? [cfg.dib_margen_x, cfg.dib_margen_y, cfg.hoja_ancho - cfg.dib_margen_x, cfg.hoja_alto - cfg.dib_margen_y] : null, relieve: pts });
+}
+
+// ---- Relieve con punzón (V32–V35) ----
+/** Puntos físicos del relieve en mm, con la misma regla de espejo que el Braille. */
+function relieveFisico() {
+  if (!dibTrazos.length) return [];
+  const clave = `${dibTrazos.length}|${dibTrazos[0]?.[0]}|${cfg.dib_paso_relieve}|${cfg.invertir_x}|${cfg.hoja_ancho}|${$('#dib-x').value},${$('#dib-y').value},${$('#dib-w').value}`;
+  if (relieveCache?.clave === clave) return relieveCache.puntos;
+  const base = puntosRelieve(dibTrazos, cfg.dib_paso_relieve);
+  const puntos = base.map(([x, y]) => [cfg.invertir_x ? +(cfg.hoja_ancho - x).toFixed(4) : x, y]);
+  relieveCache = { clave, puntos };
+  return puntos;
+}
+function relieveFueraDeHoja() {
+  return relieveFisico().some(([x, y]) => x < -1e-6 || y < -1e-6 || x > cfg.hoja_ancho + 1e-6 || y > cfg.hoja_alto + 1e-6);
+}
+function resumenRelieve() {
+  if (cfg.dib_herramienta !== 'relieve') return '';
+  try {
+    const n = relieveFisico().length;
+    const seg = n * (cfg.duracion_punzon + cfg.recuperacion_punzon) / 1000 + n * 2 * cfg.dib_paso_relieve * cfg.micropasos_x / RATES[cfg.dib_velocidad];
+    return ` Relieve: ${n} puntos cada ${cfg.dib_paso_relieve} mm, unos ${Math.max(1, Math.round(seg / 60))} min.${relieveFueraDeHoja() ? ' ATENCIÓN: hay puntos fuera de la hoja; pulsa «Ajustar a la hoja».' : ''}`;
+  } catch (e) { return ' ' + e.message; }
+}
+function cabeEnUtil() {
+  if (!dibBase.length) return true;
+  const [x1, y1, x2, y2] = bbox(dibBase);
+  return x2 - x1 <= cfg.hoja_ancho - 2 * cfg.dib_margen_x + 1e-6 && y2 - y1 <= cfg.hoja_alto - 2 * cfg.dib_margen_y + 1e-6;
+}
+/** Coloca el dibujo dentro del área útil de la hoja (luego se puede arrastrar). */
+function ubicarRelieve(escalar) {
+  if (!dibBase.length) return estado('txt-dibujo', 'Primero procesa una imagen, crea una figura o abre un G-code de trazos.', 'error');
+  const uw = cfg.hoja_ancho - 2 * cfg.dib_margen_x, uh = cfg.hoja_alto - 2 * cfg.dib_margen_y;
+  if (uw <= 1 || uh <= 1) return error(new Error('Los márgenes del relieve no dejan espacio en la hoja.'), 'Relieve');
+  let w = parseFloat($('#dib-w').value), h = parseFloat($('#dib-h').value);
+  if (escalar || w > uw || h > uh) { const k = Math.min(uw / w, uh / h); w *= k; h *= k; }
+  escribirEditor(cfg.dib_margen_x + (uw - w) / 2, cfg.dib_margen_y + (uh - h) / 2, w, h); dibAplicadoWH = [w, h];
+  if (aplicarEditor()) anunciar(escalar ? 'Dibujo ajustado a la hoja.' : 'Dibujo centrado en la hoja.');
+}
+function mostrarModoDibujo() {
+  const rel = cfg.dib_herramienta === 'relieve';
+  for (const el of $$('[data-relieve]')) el.hidden = !rel;
+  $('#btn-iniciar-dibujo').textContent = rel ? 'Imprimir relieve' : 'Iniciar dibujo con plumón';
+}
+function crearFiguraUI(figura, lado, { imprimir = false } = {}) {
+  const tr = crearFigura(figura, lado, cfg.hoja_ancho, cfg.hoja_alto);
+  validarTrazos(tr, cfg.ancho, cfg.alto, cfg.micropasos_x, cfg.micropasos_y);
+  if (cfg.dib_herramienta !== 'relieve') { cfg = { ...cfg, dib_herramienta: 'relieve' }; guardar(cfg); mostrarConfig(); mostrarModoDibujo(); }
+  dibBase = tr; dibOriginalBase = []; dibVista = 'resultado';
+  $('#txt-archivo-dibujo').textContent = `${figura[0].toUpperCase() + figura.slice(1)} de ${lado} mm (sin imagen)`;
+  inicializarEditor();
+  if (!cabeEnUtil()) ubicarRelieve(true);
+  redibujarDibujo();
+  const msg = `${figura[0].toUpperCase() + figura.slice(1)} de ${lado} mm creada en el centro de la hoja: ${relieveFisico().length} puntos de relieve.`;
+  estado('txt-dibujo', msg, 'exito');
+  if (imprimir) armar('relieve');
+  return msg;
 }
 
 function animarDibujoLocal() {
@@ -675,12 +832,19 @@ async function confirmarHerramientaDibujo() {
   } catch (e) { error(e, 'Herramienta'); }
 }
 
-function iniciarDibujo() {
+async function iniciarDibujo() {
   try {
     if (procesando) throw new Error('Espera a que termine el procesamiento de la imagen.');
-    if (!dibTrazos.length) throw new Error('No hay un dibujo listo: procesa una imagen o abre un G-code.');
+    if (!dibTrazos.length) throw new Error('No hay un dibujo listo: procesa una imagen, crea una figura o abre un G-code.');
     detenerAnimaciones();
-    maquina.iniciarDibujo(dibTrazos);
+    if (cfg.dib_herramienta === 'relieve') {
+      const motivo = maquina.motivoNoImprimir();
+      if (motivo) throw new Error(motivo);
+      if (relieveFueraDeHoja()) throw new Error('Hay puntos fuera de la hoja. Pulsa «Ajustar a la hoja» y verifica la vista previa.');
+      if (!(await confirmarPulsoLargo())) throw new Error('Pulso largo cancelado.');
+      if (!(await confirmarDireccionY())) return;
+      maquina.iniciarRelieve(relieveFisico());
+    } else maquina.iniciarDibujo(dibTrazos);
   } catch (e) { estado('txt-dibujo', e.message, 'error'); error(e, 'Dibujo'); }
 }
 
@@ -701,10 +865,10 @@ cvDib.addEventListener('pointerdown', (e) => {
 cvDib.addEventListener('pointermove', (e) => {
   if (!arrastre) return;
   const r = cvDib.getBoundingClientRect(), s = Tdib.s;
-  const dx = -((e.clientX - r.left) - arrastre.sx) / s, dy = -((e.clientY - r.top) - arrastre.sy) / s;
+  const dx = -((e.clientX - r.left) - arrastre.sx) / s, dy = ((e.clientY - r.top) - arrastre.sy) / s;
   let { x, y, w, h } = arrastre;
   if (arrastre.tipo === 'mover') { x += dx; y += dy; }
-  else { w = Math.max(0.1, w + dx); h = $('#dib-proporcion').checked ? (arrastre.h * w) / arrastre.w : Math.max(0.1, h - dy); }
+  else { w = Math.max(0.1, w + dx); h = $('#dib-proporcion').checked ? (arrastre.h * w) / arrastre.w : Math.max(0.1, h + dy); }
   const maxX = Math.min(cfg.ancho, LIMITE_FPGA / cfg.micropasos_x), maxY = Math.min(cfg.alto, LIMITE_FPGA / cfg.micropasos_y);
   if (x < 0 || y < 0 || x + w > maxX || y + h > maxY) return;
   escribirEditor(x, y, w, h); dibAplicadoWH = [w, h];
@@ -715,7 +879,7 @@ cvDib.addEventListener('keydown', (e) => {
   if (!dibTrazos.length) return;
   const paso = e.shiftKey ? 5 : 1;
   let [x, y, w, h] = ['#dib-x', '#dib-y', '#dib-w', '#dib-h'].map((s) => parseFloat($(s).value));
-  const mov = { ArrowLeft: [paso, 0], ArrowRight: [-paso, 0], ArrowUp: [0, paso], ArrowDown: [0, -paso] }[e.key];
+  const mov = { ArrowLeft: [paso, 0], ArrowRight: [-paso, 0], ArrowUp: [0, -paso], ArrowDown: [0, paso] }[e.key];
   if (mov) { x += mov[0]; y += mov[1]; }
   else if (e.key === '+' || e.key === '=') { w *= 1.05; h *= 1.05; }
   else if (e.key === '-') { w /= 1.05; h /= 1.05; }
@@ -800,11 +964,27 @@ async function tresCalcular() {
   } catch (e) { error(e, 'Calibración'); }
 }
 
+// Hoja de papel: formato y orientación
+function aplicarFormato() {
+  const f = FORMATOS_PAPEL[$('#sel-formato').value];
+  if (!f) return;
+  let [w, h] = f;
+  if ($('#sel-orientacion').value === 'Horizontal') [w, h] = [h, w];
+  const nuevo = { ...cfg, hoja_ancho: w, hoja_alto: h };
+  try {
+    validar(nuevo); cfg = nuevo; guardar(cfg); mostrarConfig(); relieveCache = null;
+    if (plan && !planDeGcode) prepararBraille({ silencioso: true });
+    redibujarDibujo(); redibujarSim();
+    const t = `Hoja ${$('#sel-formato').value} ${$('#sel-orientacion').value.toLowerCase()}: ${w} × ${h} mm.`;
+    estado('txt-config', t, 'exito'); anunciar(t);
+  } catch (e) { $('#sel-formato').value = ''; error(e, 'Hoja de papel'); }
+}
+
 // ======================= Simulación =======================
 let simTipo = 'braille', animSim = null, simPedido = false;
 function simPuntos() {
   if (simTipo === 'braille') return (plan?.puntos || []).map((p) => [p.x, p.y]);
-  if (simTipo === 'dibujo') return dibTrazos.flat();
+  if (simTipo === 'dibujo') return cfg.dib_herramienta === 'relieve' ? relieveFisico() : dibTrazos.flat();
   return puntosDeMovimientos(simGcodeMovs, cfg.micropasos_x, cfg.micropasos_y);
 }
 function redibujarSim(indice = -1) {
@@ -812,10 +992,10 @@ function redibujarSim(indice = -1) {
   const cv = $('#cv-sim');
   let T;
   if (simTipo === 'braille') {
-    T = vistaBraille(cv, cfg.ancho, cfg.alto, plan, indice);
+    T = vistaBraille(cv, cfg.ancho, cfg.alto, plan, indice, papel());
     estado('txt-sim', `Braille: ${plan?.puntos.length || 0} puntos sobre la hoja. Confirma el espejo si punzonas por el reverso.`);
   } else if (simTipo === 'dibujo') {
-    T = vistaDibujo(cv, cfg.ancho, cfg.alto, dibTrazos, { marco: false });
+    T = vistaDibujo(cv, cfg.ancho, cfg.alto, dibTrazos, { marco: false, papel: papel(), relieve: cfg.dib_herramienta === 'relieve' ? relieveFisico() : null });
     estado('txt-sim', `Dibujo: ${dibTrazos.length} trazos.`);
   } else {
     T = hoja(cv, cfg.ancho, cfg.alto);
@@ -849,6 +1029,224 @@ function detenerAnimaciones() {
   if (animBraille) { clearInterval(animBraille); animBraille = null; dibujarBraille(); }
   if (animDibujo) { cancelAnimationFrame(animDibujo); animDibujo = null; redibujarDibujo(); }
   if (animSim) { clearInterval(animSim); animSim = null; redibujarSim(); }
+}
+
+// ======================= Miku · asistente IA (V39–V48) =======================
+const chat = $('#chat');
+function bajarChat() { chat.scrollTop = chat.scrollHeight; }
+function mikuMensaje(quien, texto) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + quien;
+  if (quien !== 'sis') { const q = document.createElement('span'); q.className = 'quien'; q.textContent = quien === 'tu' ? 'Tú' : 'Miku ♪'; d.append(q); }
+  d.append(document.createTextNode(texto));
+  chat.append(d);
+  while (chat.childNodes.length > 200) chat.firstChild.remove();
+  bajarChat();
+  if (quien !== 'sis') { mikuHist.push({ role: quien === 'tu' ? 'usuario' : 'miku', text: texto }); if (mikuHist.length > 20) mikuHist.shift(); }
+}
+const mikuSistema = (t) => mikuMensaje('sis', t);
+const mikuEstado = (t, nivel) => estado('txt-miku', t, nivel);
+function mikuDice(texto) {
+  mikuMensaje('miku', texto);
+  if (seccion === 'miku') anunciar(texto);
+  mikuHablar(texto);
+}
+function vozMiku() {
+  const voces = typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices() : [];
+  const elegida = voces.find((v) => v.name === prefs.mikuVoz);
+  return elegida || voces.find((v) => /es[-_]MX/i.test(v.lang)) || voces.find((v) => /^es/i.test(v.lang)) || null;
+}
+function mikuHablar(texto) {
+  if (!$('#miku-voz').checked || typeof speechSynthesis === 'undefined') return;
+  const limpio = texto.replace(/[♪✓★☆•]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!limpio) return;
+  const u = new SpeechSynthesisUtterance(limpio);
+  const v = vozMiku(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'es-MX';
+  u.pitch = parseFloat($('#miku-tono').value) || 1.5; u.rate = 1.05;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function llenarVocesMiku() {
+  const sel = $('#miku-sel-voz'); if (!sel) return;
+  const voces = (typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices() : []).filter((v) => /^es/i.test(v.lang));
+  sel.innerHTML = '<option value="">Automática (español de México)</option>' + voces.map((v) => `<option value="${v.name}">${v.name} (${v.lang})</option>`).join('');
+  sel.value = prefs.mikuVoz || '';
+}
+function actualizarChips() {
+  const clave = !!$('#gemini-clave')?.value.trim();
+  const g = $('#chip-gemini'), v = $('#chip-voz'), a = $('#chip-auto');
+  if (!g) return;
+  const usar = $('#miku-usar-gemini').checked;
+  g.textContent = usar ? (clave ? `✦ Gemini: ${$('#gemini-modelo').value}` : 'Gemini sin clave') : 'Reglas locales';
+  g.className = usar && clave ? '' : 'apagado';
+  v.textContent = $('#miku-voz').checked ? '♪ Voz' : 'Sin voz'; v.className = $('#miku-voz').checked ? 'verde' : 'apagado';
+  a.textContent = $('#miku-auto').checked ? '⚡ Automático' : 'Pide autorización'; a.className = $('#miku-auto').checked ? 'naranja' : 'apagado';
+}
+
+let pensandoId = null;
+function pensando(si) {
+  clearInterval(pensandoId); pensandoId = null;
+  if (si) { let n = 0; pensandoId = setInterval(() => mikuEstado('Miku está pensando' + '.'.repeat(1 + (n++ % 3))), 350); mikuEstado('Miku está pensando…'); }
+  else mikuEstado('Miku está lista.');
+}
+
+async function mikuEnviar(texto) {
+  texto = String(texto || '').trim();
+  if (!texto) return;
+  if (mikuOcupada) return anunciar('Miku todavía está con el mensaje anterior.');
+  mikuMensaje('tu', texto);
+  mikuOcupada = true; refrescar();
+  const turno = ++mikuTurno;
+  const clave = $('#gemini-clave').value.trim();
+  let acciones = [], reply = '', avisos = [];
+  try {
+    if ($('#miku-usar-gemini').checked && clave) {
+      pensando(true);
+      const actual = Object.fromEntries(['hoja_ancho', 'hoja_alto', 'margen_x', 'margen_y', 'dib_margen_x', 'dib_margen_y', 'separacion_puntos', 'avance_celda', 'avance_linea', 'dib_paso_relieve', 'jog_mm', 'velocidad_jog', 'velocidad_braille', 'dib_velocidad'].map((k) => [k, cfg[k]]));
+      try {
+        const r = await geminiPlan(texto, clave, $('#gemini-modelo').value, actual, mikuHist.slice(0, -1).slice(-6), { timeoutMs: 24000 });
+        if (turno !== mikuTurno) return;
+        reply = r.reply;
+        [acciones, avisos] = validarTolerante(r.actions);
+        acciones = corregirMovimiento(texto, acciones);
+      } catch (e) {
+        if (turno !== mikuTurno) return;
+        mikuSistema(`Gemini falló: ${e.message.slice(0, 200)}. Usé las reglas locales.`);
+        ({ acciones, reply } = planLocal(texto, true));
+      }
+    } else ({ acciones, reply } = planLocal(texto, false));
+    for (const av of avisos) mikuSistema('Ignoré una acción de Gemini (' + av.slice(0, 150) + ')');
+  } catch (e) { mikuSistema('No pude preparar la orden: ' + e.message); acciones = []; reply = reply || ''; }
+  finally { pensando(false); mikuOcupada = false; refrescar(); }
+  if (!acciones.length) return mikuDice(reply || respuestaLocal(texto));
+  mikuPendientes = acciones;
+  if ($('#miku-auto').checked) {
+    if (!reply && acciones.some((a) => a.type === 'braille')) reply = '¡Listo! Ya puse el texto en la sección Braille con su vista previa.';
+    if (reply) mikuDice(reply);
+    return aplicarMiku(!!reply);
+  }
+  $('#miku-acciones').textContent = acciones.map((a) => '• ' + describirAccion(a)).join('\n');
+  $('#miku-aplicar').disabled = false;
+  mikuDice((reply ? reply + ' ' : '') + `Te propongo ${acciones.length} acción(es). Revísalas y pulsa Aplicar.`);
+}
+
+function planLocal(texto, trasFallo) {
+  let acciones = [];
+  const lp = localPlan(texto);
+  // Sin Gemini no se puede «investigar»: sin comillas no se copia la frase completa al editor.
+  if (trasFallo && !/["“”«»]/.test(texto) && lp.some((a) => a.type === 'braille')) {
+    acciones = lp.filter((a) => a.type !== 'braille');
+    if (!acciones.length) return { acciones: [], reply: 'Ahorita no me responde Gemini. Si quieres un texto exacto, dímelo entre comillas, por ejemplo: escribe en Braille "Puebla".' };
+  } else acciones = lp;
+  try { return { acciones: acciones.length ? validarTolerante(acciones)[0] : [], reply: '' }; }
+  catch (e) { return { acciones: [], reply: e.message }; }
+}
+
+/** Espera a que la FPGA conteste la orden en curso (máx. `ms`). */
+function esperarLibre(ms = 15000) {
+  return new Promise((ok, mal) => {
+    const t0 = performance.now();
+    const mirar = () => {
+      if (!maquina.pending && !maquina.jobRunning) return ok();
+      if (performance.now() - t0 > ms) return mal(new Error('La FPGA no terminó a tiempo.'));
+      setTimeout(mirar, 60);
+    };
+    mirar();
+  });
+}
+
+function armar(modo) {
+  armado = modo;
+  refrescar();
+}
+
+async function aplicarMiku(silencioso = false) {
+  const acciones = mikuPendientes; mikuPendientes = [];
+  $('#miku-aplicar').disabled = true; $('#miku-acciones').textContent = 'Sin acciones pendientes.';
+  const hecho = [];
+  let armar_ = null;
+  try {
+    for (const a of acciones) {
+      if (a.type === 'set_config') {
+        const nuevo = { ...cfg, [a.key]: a.value }; validar(nuevo); cfg = nuevo; guardar(cfg); mostrarConfig(); relieveCache = null;
+        if (plan && !planDeGcode) prepararBraille({ silencioso: true });
+        hecho.push(describirAccion(a));
+      } else if (a.type === 'braille') {
+        $('#editor').value = a.text; planDeGcode = false;
+        if (!prepararBraille({ silencioso: true })) throw new Error($('#txt-braille').textContent);
+        hecho.push('Vista previa Braille preparada');
+        if (a.print) armar_ = 'braille';
+      } else if (a.type === 'preview_braille') {
+        if (!prepararBraille({ silencioso: true })) throw new Error($('#txt-braille').textContent);
+        hecho.push('Vista previa Braille actualizada');
+      } else if (a.type === 'star' || a.type === 'shape') {
+        hecho.push(crearFiguraUI(a.type === 'star' ? 'estrella' : a.figura, a.size_mm));
+        if (a.print) armar_ = 'relieve';
+      } else if (a.type === 'preview_relief') {
+        if (!dibTrazos.length) throw new Error('No hay dibujo en relieve. Pídeme una figura o carga una imagen en Dibujo.');
+        relieveCache = null; redibujarDibujo(); hecho.push(`Vista previa del relieve: ${relieveFisico().length} puntos`);
+      } else if (a.type === 'jog') {
+        await esperarLibre();
+        const [px, py] = maquina.moverMm(a.dx, a.dy);
+        hecho.push(`Moviendo X ${a.dx} mm y Y ${a.dy} mm a la vez (${px}, ${py} micropasos)`);
+      } else if (a.type === 'go_home') {
+        await esperarLibre();
+        if (!$('#miku-auto').checked && !(await confirmar('Regresar al origen', 'Mover X e Y a la vez hacia (0,0). ¿El camino está libre?'))) continue;
+        if (maquina.volverOrigen() !== false) hecho.push('Regresando al origen (0,0) en diagonal');
+        else hecho.push('Ya estaba en el origen');
+      } else if (a.type === 'set_origin') {
+        await esperarLibre();
+        if ($('#miku-auto').checked) { sinRefConfirmado.valor = false; if (!maquina.fijarOrigen()) throw new Error('No se pudo fijar el origen: conecta la FPGA.'); }
+        else await origen();
+        hecho.push('Orden de fijar origen enviada (se confirma cuando responde la FPGA)');
+      } else if (a.type === 'confirm_tool') {
+        if ($('#miku-auto').checked) maquina.confirmarHerramienta('braille'); else await confirmarHerramientaBraille();
+        hecho.push(maquina.herramienta === 'braille' ? 'Herramienta Braille confirmada (no se disparó el solenoide)' : 'No se confirmó la herramienta');
+      } else if (a.type === 'punch_test') {
+        hecho.push(await pruebaPunzonMiku(a.times));
+      } else if (a.type === 'print_braille') {
+        if (!planDeGcode && !prepararBraille({ silencioso: true })) throw new Error('No hay texto en la sección Braille.');
+        armar_ = 'braille';
+      } else if (a.type === 'print_relief') {
+        if (!dibTrazos.length) throw new Error('No hay dibujo cargado en la sección de relieve.');
+        armar_ = 'relieve';
+      }
+    }
+  } catch (e) { mikuSistema('No pude terminar: ' + e.message); anunciar(e.message, { urgente: true }); }
+  for (const h of hecho) mikuSistema('✓ ' + h);
+  if (armar_) {
+    armar(armar_);
+    mikuDice('¡Listo! Ya está preparado. Cuando quieras, presiona el botón de imprimir ♪');
+  } else if (!silencioso && hecho.length) mikuDice('¡Hecho! ' + hecho[0] + '.');
+  refrescar();
+}
+
+async function pruebaPunzonMiku(veces) {
+  if (!maquina.conectado) { for (let i = 0; i < veces; i++) setTimeout(simularPunzon, i * 2500); return `Sin FPGA conectada: simulé ${veces} disparo(s) del punzón.`; }
+  if (maquina.herramienta !== 'braille') return 'Prueba no realizada: confirma primero la herramienta.';
+  if (!(await confirmar('Prueba del punzón', `Miku va a DISPARAR el punzón ${veces} vez/veces.\n\nRetira la mano y verifica papel y retracción. ¿Continuar?`))) return 'Prueba del punzón cancelada.';
+  for (let i = 0; i < veces; i++) {
+    await esperarLibre();
+    maquina.probarPunzon();
+    await esperarLibre();
+    if (i + 1 < veces) await new Promise((ok) => setTimeout(ok, Math.max(800, cfg.recuperacion_punzon + 300)));
+  }
+  return `Prueba del punzón: ${veces} disparo(s), uno por uno, con espera de retracción.`;
+}
+
+/** B3 o «Imprimir (B3)»: imprime lo que dejó listo Miku. */
+async function imprimirArmado() {
+  const modo = armado;
+  if (!modo) {
+    if (maquina.esperandoHoja) return imprimirBraille();
+    return anunciar('Todavía no hay nada listo. Pídeselo a Miku.');
+  }
+  armado = null; refrescar();
+  if (modo === 'braille') await imprimirBraille();
+  else {
+    if (cfg.dib_herramienta !== 'relieve') { cfg = { ...cfg, dib_herramienta: 'relieve' }; guardar(cfg); mostrarConfig(); mostrarModoDibujo(); relieveCache = null; }
+    await iniciarDibujo();
+  }
+  if (!maquina.impresionBraille) { armado = modo; refrescar(); }
 }
 
 // ======================= preferencias de accesibilidad =======================
@@ -891,8 +1289,11 @@ function iniciar() {
 
   nieves.push(new Nieve($('#nieve-barra'), 26, ['#ffffff', '#e3f4fe', '#c6e8fa', '#a6d8f4']));
   nieves.push(new Nieve($('#nieve-menu'), 16, ['#d7ecfb', '#a9d5f2', '#86bfe6']));
-  aplicarPrefs(); llenarVoces();
-  if (typeof speechSynthesis !== 'undefined') speechSynthesis.onvoiceschanged = llenarVoces;
+  aplicarPrefs(); llenarVoces(); llenarVocesMiku();
+  if (typeof speechSynthesis !== 'undefined') speechSynthesis.onvoiceschanged = () => { llenarVoces(); llenarVocesMiku(); };
+  $('#sel-figura').innerHTML = NOMBRES_FIGURAS.map((f) => `<option value="${f}">${f[0].toUpperCase() + f.slice(1)}</option>`).join('');
+  $('#sel-formato').innerHTML = '<option value="">Personalizada</option>' + Object.keys(FORMATOS_PAPEL).map((f) => `<option>${f}</option>`).join('');
+  mostrarModoDibujo();
 
   for (const el of $$('[data-cfg]')) el.addEventListener('change', () => alCambiarConfig(el));
   for (const a of $$('.menu a')) a.addEventListener('click', (e) => { e.preventDefault(); irA(a.dataset.sec); });
@@ -925,7 +1326,7 @@ function iniciar() {
   // Manual
   for (const b of $$('[data-jog]')) b.addEventListener('click', () => { const [x, y] = b.dataset.jog.split(',').map(Number); jog(x, y); });
   $('#cruceta').addEventListener('keydown', (e) => {
-    const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (d) { e.preventDefault(); jog(...d); }
   });
   clic('#btn-volver-origen', volverOrigen);
@@ -1038,6 +1439,43 @@ function iniciar() {
     estado('txt-config', 'Valores predeterminados restablecidos.', 'exito');
   });
 
+  // Hoja de papel y relieve
+  $('#sel-formato').addEventListener('change', aplicarFormato);
+  $('#sel-orientacion').addEventListener('change', aplicarFormato);
+  clic('#btn-ajustar-hoja', () => ubicarRelieve(true));
+  clic('#btn-centrar-hoja', () => ubicarRelieve(false));
+  clic('#btn-crear-figura', () => { try { const m = crearFiguraUI($('#sel-figura').value, parseFloat($('#fig-lado').value) || 50); anunciar(m); } catch (e) { error(e, 'Figura'); } });
+  clic('#btn-hoja-ant', () => verHoja(-1)); clic('#btn-hoja-sig', () => verHoja(1));
+  clic('#btn-cancelar-documento', () => { maquina.cancelarDocumento(); hojaVista = 0; if (paginas[0]) plan = paginas[0]; construirCeldas(); dibujarBraille(); anunciar('Documento pendiente cancelado. La próxima impresión empieza en la hoja 1.'); });
+
+  // Miku
+  $('#miku-form').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#miku-texto').value; $('#miku-texto').value = ''; mikuEnviar(t); });
+  clic('#miku-grabar', () => { if (seccion !== 'miku') irA('miku', { enfocar: false }); botonB1(); });
+  clic('#miku-detener', () => botonB2());
+  clic('#miku-imprimir', imprimirArmado);
+  clic('#miku-aplicar', () => aplicarMiku());
+  clic('#miku-cancelar', () => { mikuPendientes = []; armado = null; $('#miku-aplicar').disabled = true; $('#miku-acciones').textContent = 'Sin acciones pendientes.'; refrescar(); anunciar('Acciones de Miku canceladas.'); });
+  for (const id of ['#miku-auto', '#miku-usar-gemini', '#miku-voz']) {
+    const k = id.slice(1);
+    if (prefs[k] !== undefined) $(id).checked = prefs[k];
+    $(id).addEventListener('change', () => { prefs[k] = $(id).checked; guardarPrefs(); refrescar(); });
+  }
+  // La clave y el modelo son los mismos de la sección Braille (como en Python V48).
+  const espejo = (a, b, alCambiar) => { $(a).value = $(b).value; $(a).addEventListener('change', () => { $(b).value = $(a).value; alCambiar(); }); };
+  espejo('#miku-clave', '#gemini-clave', () => { guardarClave(); refrescar(); });
+  espejo('#miku-modelo', '#gemini-modelo', () => { prefs.modelo = $('#gemini-modelo').value; guardarPrefs(); refrescar(); });
+  $('#gemini-clave').addEventListener('change', () => { $('#miku-clave').value = $('#gemini-clave').value; refrescar(); });
+  $('#gemini-modelo').addEventListener('change', () => { $('#miku-modelo').value = $('#gemini-modelo').value; refrescar(); });
+  $('#miku-recordar').checked = $('#gemini-recordar').checked;
+  $('#miku-recordar').addEventListener('change', () => { $('#gemini-recordar').checked = $('#miku-recordar').checked; guardarClave(); });
+  $('#gemini-recordar').addEventListener('change', () => { $('#miku-recordar').checked = $('#gemini-recordar').checked; });
+  $('#miku-sel-voz').addEventListener('change', () => { prefs.mikuVoz = $('#miku-sel-voz').value; guardarPrefs(); });
+  if (prefs.mikuTono) $('#miku-tono').value = prefs.mikuTono;
+  $('#miku-tono').addEventListener('change', () => { prefs.mikuTono = $('#miku-tono').value; guardarPrefs(); });
+  clic('#miku-probar-voz', () => { const v = $('#miku-voz').checked; $('#miku-voz').checked = true; mikuHablar('¡Hola! Soy Miku. ¿Qué imprimimos hoy?'); $('#miku-voz').checked = v; });
+  mikuMensaje('miku', '¡Hola! Soy Miku ♪ Dime qué quieres preparar. Cuando quieras imprimir, te avisaré para que pulses el botón.');
+  mikuHist.length = 0;
+
   // Simulación
   const tipoSim = (t) => { simTipo = t; detenerAnimaciones(); for (const [id, v] of [['#sim-braille', 'braille'], ['#sim-dibujo', 'dibujo'], ['#sim-gcode', 'gcode']]) $(id).setAttribute('aria-pressed', String(v === t)); redibujarSim(); };
   clic('#sim-braille', () => tipoSim('braille')); clic('#sim-dibujo', () => tipoSim('dibujo')); clic('#sim-gcode', () => tipoSim('gcode'));
@@ -1069,4 +1507,4 @@ function guardarClave() {
 
 iniciar();
 // Exponer para pruebas automatizadas y depuración desde la consola.
-window.plotter = { maquina, get cfg() { return cfg; }, irA, get plan() { return plan; }, get dibTrazos() { return dibTrazos; } };
+window.plotter = { maquina, get cfg() { return cfg; }, irA, get plan() { return plan; }, get paginas() { return paginas; }, get dibTrazos() { return dibTrazos; }, get armado() { return armado; }, mikuEnviar, relieveFisico };

@@ -1,6 +1,6 @@
 // G-code de dibujo (M3/M5 = servo del plumón), separado de Braille. Traducción de dibujo_v12.py
-// y metricas_dibujo.py. Un trazo es un arreglo de puntos [x, y] en mm; X se mide desde el
-// origen inferior DERECHO (X+ hacia la izquierda), Y+ hacia arriba, igual que la V30.
+// y metricas_dibujo.py. Un trazo es un arreglo de puntos [x, y] en mm; V31+: X se mide desde el
+// origen superior DERECHO (X+ hacia la izquierda) y Y+ hacia abajo, igual que la V48.
 import { halfAway, splitLine, jobMove, LIMITE_FPGA } from './protocolo.mjs';
 
 const NUM = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
@@ -55,7 +55,7 @@ export function importarDibujo(texto) {
 }
 
 export function exportarDibujo(trazos) {
-  const lines = ['; M3/M5 = servo plumón; NUNCA M300 (Braille)', '; Origen (0,0) abajo a la DERECHA: X+ izquierda, Y+ arriba', 'G21', 'G90', 'M5'];
+  const lines = ['; M3/M5 = servo plumón; NUNCA M300 (Braille)', '; Origen (0,0) arriba a la DERECHA: X+ izquierda, Y+ abajo', 'G21', 'G90', 'M5'];
   for (const t of trazos) {
     if (t.length < 2) continue;
     lines.push(`G0 X${t[0][0].toFixed(4)} Y${t[0][1].toFixed(4)}`, 'M3');

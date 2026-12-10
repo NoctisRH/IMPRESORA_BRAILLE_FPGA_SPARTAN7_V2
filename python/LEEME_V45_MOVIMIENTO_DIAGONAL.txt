@@ -1,0 +1,8 @@
+V45 - Movimiento de Miku en diagonal
+
+- "mueve 40 mm en X y 40 mm en Y" ahora manda UNA sola orden con X e Y juntos,
+  igual que el boton diagonal ↙ (X+ Y+). Ya no se mueve primero X y luego Y.
+- "regresa al origen" tambien vuelve en diagonal (X e Y juntos).
+- Si Gemini devuelve un solo eje o distancias distintas a las que dijiste,
+  se usan las distancias de tu frase (corregir_movimiento).
+- Signos: X+ = izquierda, Y+ = abajo (igual que los botones de jog).

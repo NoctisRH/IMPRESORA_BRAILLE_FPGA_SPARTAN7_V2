@@ -1,0 +1,8 @@
+V47 - Miku: errores de Gemini visibles y sin texto basura
+
+- Si Gemini falla, el chat dice el motivo real ("Gemini falló: ...").
+- Sin Gemini, Miku ya no copia tu frase completa en el editor Braille; para texto
+  exacto dilo entre comillas: escribe en Braille "Puebla".
+- Si Gemini manda una accion no permitida, solo esa se ignora y el resto se aplica.
+- Se le indica a Gemini que braille.text es solo el contenido final (no la peticion).
+- En modo automatico Miku siempre contesta algo cuando prepara Braille.

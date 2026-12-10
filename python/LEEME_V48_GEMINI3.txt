@@ -1,0 +1,7 @@
+V48 - Arreglo del error 400 INVALID_ARGUMENT de Gemini
+
+- Causa: la opcion de "responder rapido" (thinking_budget=0) es de los modelos
+  gemini-2.x; los gemini-3.x la rechazan con 400 INVALID_ARGUMENT.
+- Ahora: gemini-2.x usa thinking_budget=0; gemini-3.x prueba thinking_level
+  "minimal", luego "low" y al final sin ajuste. La primera que funcione se recuerda
+  para ese modelo y ya no se vuelve a probar en cada mensaje.

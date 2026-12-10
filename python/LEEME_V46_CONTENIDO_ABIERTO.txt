@@ -1,0 +1,13 @@
+V46 - Miku genera contenido abierto
+
+- "Investiga cuatro estados de Mexico e imprimelos en Braille": Gemini escribe el
+  contenido, lo pone en la pestaña Braille con vista previa y deja la impresion
+  lista para el boton B3.
+- Error corregido: Gemini mandaba "braille con print" + "print_braille" a la vez y
+  la validacion lo rechazaba ("Solo una impresion por turno"), asi que caia a la
+  respuesta local. Ahora ambas se unen en una sola impresion (igual en relieve).
+- La nota de error ya dice el motivo real cuando Gemini falla.
+- Respuestas mas largas permitidas (1500 tokens) y JSON tolerante (```json```).
+- Espera maxima 25 s.
+- Letras de canciones con derechos de autor: Miku escribe versos originales
+  inspirados en el tema en vez de copiarlas.

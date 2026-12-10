@@ -1,4 +1,5 @@
-// Motor de Braille español básico (6 puntos). Traducción fiel de braille_motor.py (V30).
+// Motor de Braille español básico (6 puntos). Traducción fiel de braille_motor.py (V48).
+// Sistema de coordenadas V31+: (0,0) en la esquina SUPERIOR DERECHA de la hoja, X+ izquierda, Y+ abajo.
 // No sustituye a un transcriptor profesional de matemáticas, música u otros idiomas.
 
 export const ALFABETO = {
@@ -53,16 +54,24 @@ export function convertir(texto) {
 export const GEOMETRIA_PREDETERMINADA = Object.freeze({
   separacion_puntos: 2.5, avance_celda: 6.0, avance_linea: 10.0,
   margen_x: 10.0, margen_y: 10.0, ancho: 160.0, alto: 230.0,
-  invertir_x: false, origen_derecho: true,
+  invertir_x: false, origen_derecho: false, origen_superior: true,
+  hoja_ancho: 160.0, hoja_alto: 230.0,
 });
 
+/** Igual que Geometria.validar() de Python V48. */
 export function validarGeometria(g) {
-  if (!(g.separacion_puntos >= 2.3 && g.separacion_puntos <= 2.7)) throw new Error('Separación entre puntos: ajusta al intervalo 2.3–2.7 mm antes de imprimir.');
-  if (!(g.avance_celda >= 6.0 && g.avance_celda <= 6.6)) throw new Error('Avance entre celdas: usa 6.0–6.6 mm según la norma y calibración.');
-  if (!(g.avance_linea >= 10.0 && g.avance_linea <= 11.0)) throw new Error('Avance entre líneas: usa 10.0–11.0 mm.');
+  if (Math.min(g.separacion_puntos, g.avance_celda, g.avance_linea) <= 0) throw new Error('La geometría Braille debe usar distancias positivas mayores que cero.');
   if (Math.min(g.margen_x, g.margen_y) < 0 || Math.min(g.ancho, g.alto) <= 0) throw new Error('Dimensiones y márgenes inválidos.');
-  if (g.margen_x + g.separacion_puntos > g.ancho || g.margen_y + 2 * g.separacion_puntos > g.alto) throw new Error('No cabe siquiera una celda en la zona de trabajo.');
+  if (![g.separacion_puntos, g.avance_celda, g.avance_linea].every(Number.isFinite)) throw new Error('Las dimensiones deben ser números finitos.');
+  if (Math.min(g.hoja_ancho, g.hoja_alto) <= 0 || !Number.isFinite(g.hoja_ancho) || !Number.isFinite(g.hoja_alto)) throw new Error('El tamaño de hoja debe ser positivo y finito.');
+  if (g.hoja_ancho > g.ancho || g.hoja_alto > g.alto) throw new Error(`La hoja (${+g.hoja_ancho.toFixed(3)} x ${+g.hoja_alto.toFixed(3)} mm) supera el recorrido calibrado (${+g.ancho.toFixed(3)} x ${+g.alto.toFixed(3)} mm). Calibra el área antes de imprimir.`);
+  if (g.avance_celda < g.separacion_puntos) throw new Error('El paso entre celdas debe ser mayor o igual a la distancia entre puntos.');
+  if (g.avance_linea < 2 * g.separacion_puntos) throw new Error('El paso entre renglones debe ser al menos dos veces la separación de puntos.');
+  if (g.margen_x + g.separacion_puntos > g.hoja_ancho || g.margen_y + 2 * g.separacion_puntos > g.hoja_alto) throw new Error('No cabe siquiera una celda dentro de la hoja con esos márgenes.');
 }
+
+/** Completa una geometría parcial (como el constructor de la dataclass de Python). */
+export const geo = (g) => ({ ...GEOMETRIA_PREDETERMINADA, ...g });
 
 function envolver(celdas, maxCeldas) {
   const lineas = [];
@@ -92,39 +101,94 @@ function envolver(celdas, maxCeldas) {
 
 const redondear5 = (v) => Math.round(v * 1e5) / 1e5;
 
-/** Plan de impresión: puntos en mm con X medido desde el origen inferior DERECHO. */
-export function planificar(texto, geo, ordenarCelda = true) {
-  validarGeometria(geo);
-  const bruto = convertir(texto);
-  const maxCells = 1 + Math.floor((geo.ancho - geo.margen_x - geo.separacion_puntos + 1e-8) / geo.avance_celda);
-  const lineas = envolver(bruto, maxCells);
-  if (lineas.length > 1 + Math.floor((geo.alto - geo.margen_y - 2 * geo.separacion_puntos + 1e-8) / geo.avance_linea)) {
-    throw new Error('El texto no cabe en la altura de la zona configurada. Reduce el contenido o divide en páginas.');
-  }
+export const maxCeldas = (g) => 1 + Math.floor((g.hoja_ancho - g.margen_x - g.separacion_puntos + 1e-8) / g.avance_celda);
+/** Renglones Braille que caben en una hoja con la geometría actual. */
+export const maxRenglones = (g) => 1 + Math.floor((g.hoja_alto - g.margen_y - 2 * g.separacion_puntos + 1e-8) / g.avance_linea);
+
+function claveSerpentina(d) { const [c, f] = DOT_POSITION[d]; return [c, c === 0 ? f : -f]; }
+
+function planDesdeLineas(lineas, g, ordenarCelda = true) {
   const puntos = [];
   lineas.forEach((linea, li) => {
     linea.forEach((celda, col) => {
       const lista = [...celda].map(Number);
-      if (ordenarCelda) {
-        // Recorrido corto serpenteando verticalmente (misma clave que Python).
-        lista.sort((a, b) => {
-          const ka = [DOT_POSITION[a][0], DOT_POSITION[a][0] === 0 ? DOT_POSITION[a][1] : -DOT_POSITION[a][1]];
-          const kb = [DOT_POSITION[b][0], DOT_POSITION[b][0] === 0 ? DOT_POSITION[b][1] : -DOT_POSITION[b][1]];
-          return ka[0] - kb[0] || ka[1] - kb[1];
-        });
-      }
+      // Recorrido corto serpenteando verticalmente (misma clave que Python).
+      if (ordenarCelda) lista.sort((a, b) => { const ka = claveSerpentina(a), kb = claveSerpentina(b); return ka[0] - kb[0] || ka[1] - kb[1]; });
       for (const d of lista) {
         const [xc, yc] = DOT_POSITION[d];
-        let x = geo.margen_x + col * geo.avance_celda + xc * geo.separacion_puntos;
-        const y = geo.margen_y + li * geo.avance_linea + yc * geo.separacion_puntos;
-        if (Boolean(geo.invertir_x) !== Boolean(geo.origen_derecho)) x = geo.ancho - x;
-        if (!(x >= 0 && x <= geo.ancho && y >= 0 && y <= geo.alto)) throw new Error('Punto fuera del área de impresión.');
+        let x = g.margen_x + col * g.avance_celda + xc * g.separacion_puntos;
+        // La primera fila lógica (1/4) siempre queda ARRIBA de la hoja.
+        const yDesdeArriba = g.margen_y + li * g.avance_linea + yc * g.separacion_puntos;
+        const y = g.origen_superior ? yDesdeArriba : g.hoja_alto - yDesdeArriba;
+        if (Boolean(g.invertir_x) !== Boolean(g.origen_derecho)) x = g.hoja_ancho - x;
+        if (!(x >= 0 && x <= g.hoja_ancho && y >= 0 && y <= g.hoja_alto)) throw new Error('Punto fuera de los límites de la hoja.');
         puntos.push({ x: redondear5(x), y: redondear5(y), linea: li, columna: col, numero: d });
       }
     });
   });
   const vista = lineas.map((l) => l.map(unicodeBraille).join('')).join('\n');
   return { celdas: lineas, puntos, vista_unicode: vista, filas: lineas.length, columnas: Math.max(0, ...lineas.map((l) => l.length)) };
+}
+
+/** Una sola hoja (comportamiento V31): error si no cabe. */
+export function planificar(texto, g, ordenarCelda = true) {
+  g = geo(g); validarGeometria(g);
+  const lineas = envolver(convertir(texto), maxCeldas(g));
+  if (lineas.length > maxRenglones(g)) throw new Error('El texto no cabe en la altura de la zona configurada. Reduce el contenido o divide en páginas.');
+  return planDesdeLineas(lineas, g, ordenarCelda);
+}
+
+/** V32: reparte el texto en tantas hojas como haga falta (renglones vacíos al inicio de hoja se omiten). */
+export function planificarPaginas(texto, g, ordenarCelda = true) {
+  g = geo(g); validarGeometria(g);
+  const lineas = envolver(convertir(texto), maxCeldas(g));
+  const porHoja = maxRenglones(g);
+  if (porHoja < 1) throw new Error('No cabe ningún renglón en la hoja con esa geometría.');
+  const hojas = []; let actual = [];
+  for (const lin of lineas) {
+    if (!actual.length && !lin.length && hojas.length) continue;
+    actual.push(lin);
+    if (actual.length === porHoja) { hojas.push(actual); actual = []; }
+  }
+  if (actual.length || !hojas.length) hojas.push(actual);
+  return hojas.map((h) => planDesdeLineas(h, g, ordenarCelda));
+}
+
+/** V32: trazos (mm) → impactos de punzón cada `paso` mm, sin repetir puntos a menos de 0.75·paso. */
+export function puntosRelieve(trazos, paso = 2.5, separacionMinima = null) {
+  if (!(paso > 0 && Number.isFinite(paso))) throw new Error('El paso entre puntos de relieve debe ser positivo.');
+  const minimo = separacionMinima === null ? paso * 0.75 : separacionMinima;
+  const celda = Math.max(minimo, 1e-6);
+  const rejilla = new Map(), salida = [];
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const libre = (x, y) => {
+    const cx = Math.floor(x / celda), cy = Math.floor(y / celda);
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) {
+      for (const [qx, qy] of rejilla.get(i + ',' + j) || []) if ((qx - x) ** 2 + (qy - y) ** 2 < minimo * minimo) return false;
+    }
+    return true;
+  };
+  const poner = (x, y) => {
+    if (!libre(x, y)) return;
+    const k = Math.floor(x / celda) + ',' + Math.floor(y / celda);
+    if (!rejilla.has(k)) rejilla.set(k, []);
+    rejilla.get(k).push([x, y]); salida.push([r4(x), r4(y)]);
+  };
+  for (const trazo of trazos) {
+    const pts = trazo.puntos || trazo;
+    if (!pts.length) continue;
+    poner(...pts[0]);
+    let resto = 0;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], d = Math.hypot(bx - ax, by - ay);
+      if (d <= 0) continue;
+      let t = paso - resto;
+      while (t <= d + 1e-9) { poner(ax + ((bx - ax) * t) / d, ay + ((by - ay) * t) / d); t += paso; }
+      resto = (resto + d) % paso;
+    }
+    if (pts.length > 1) poner(...pts.at(-1));
+  }
+  return salida;
 }
 
 export function exportarGcode(plan, ms = 12) {
@@ -138,7 +202,7 @@ export function exportarGcode(plan, ms = 12) {
 }
 
 /** Lee un G-code Braille (G0 X Y + M300 P<ms>). Devuelve {plan, ms}. */
-export function importarGcodeBraille(texto, geo) {
+export function importarGcodeBraille(texto, g) {
   const puntos = [];
   let x = null, y = null, ms = null;
   texto.split(/\r\n|\r|\n/).forEach((raw, i) => {
@@ -159,7 +223,7 @@ export function importarGcodeBraille(texto, geo) {
     throw new Error(`Línea ${num}: comando no admitido en G-code Braille: ${line}`);
   });
   if (!puntos.length) throw new Error('El archivo no contiene puntos M300');
-  if (puntos.some((p) => !(p.x >= 0 && p.x <= geo.ancho && p.y >= 0 && p.y <= geo.alto))) throw new Error('El G-code tiene puntos fuera del área de trabajo.');
+  if (puntos.some((p) => !(p.x >= 0 && p.x <= g.ancho && p.y >= 0 && p.y <= g.alto))) throw new Error('El G-code tiene puntos fuera del área de trabajo.');
   return { plan: { celdas: [], puntos, vista_unicode: 'G-code Braille importado (sin texto original)', filas: 1, columnas: puntos.length }, ms };
 }
 

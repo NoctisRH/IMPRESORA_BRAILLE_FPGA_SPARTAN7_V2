@@ -1,7 +1,7 @@
 // Avisos de Teto, grabación de micrófono, dictado del navegador y transcripción con Gemini.
 
 // ---------------- avisos de voz (Kasane Teto) ----------------
-const SONIDOS = ['iniciando_grabacion', 'finalizando_grabacion', 'iniciando_impresion', 'impresion_terminada'];
+const SONIDOS = ['iniciando_grabacion', 'finalizando_grabacion', 'iniciando_impresion', 'impresion_terminada', 'cambio_de_hoja', 'reanudando_impresion'];
 const cache = {};
 export const avisos = {
   activo: true,
@@ -14,7 +14,7 @@ export const avisos = {
       const fin = () => { audio.removeEventListener('ended', fin); audio.removeEventListener('error', fin); ok(); };
       audio.addEventListener('ended', fin); audio.addEventListener('error', fin);
       audio.play().catch(fin);
-      setTimeout(fin, 4000); // nunca bloquear la grabación por un audio
+      setTimeout(fin, 6000); // nunca bloquear la grabación por un audio
     });
   },
 };

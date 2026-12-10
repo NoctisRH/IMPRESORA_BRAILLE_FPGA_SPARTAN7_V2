@@ -1,4 +1,5 @@
-// Lógica de la máquina, traducida de core_v6.Panel y aplicacion_braille.BrailleApp (V30).
+// Lógica de la máquina, traducida de core_v6.Panel y aplicacion_braille.BrailleApp (V48).
+// V31+: (0,0) arriba a la DERECHA de la hoja, X+ izquierda, Y+ abajo. V32: documentos de varias hojas y relieve con punzón.
 // No tiene interfaz: emite eventos y la UI decide cómo mostrarlos/anunciarlos.
 // Las confirmaciones de seguridad (diálogos) las hace la UI ANTES de llamar a estos métodos.
 import { CMD, STATUS, packet, halfAway, hex, LIMITE_FPGA, BOTONES } from './protocolo.mjs';
@@ -19,7 +20,9 @@ export class Maquina extends EventTarget {
     this.motoresHabilitados = false; this.herramienta = null;
     // Braille
     this.plan = null; this.trabajoBraille = []; this.pasoBraille = 0; this.impresionBraille = false;
-    this.brailleRegresando = false; this._recuperacion = null;
+    this.brailleRegresando = false; this._recuperacion = null; this.trabajoTipo = 'braille';
+    // Documento de varias hojas (V32)
+    this.paginas = []; this.hojaActual = 0; this.esperandoHoja = false; this.hojaInterrumpida = null;
     // Dibujo
     this.trazos = []; this.dibujoActivo = false; this.dibujoIndice = 0; this.dibujoMovs = [];
     this.estado = 'Desconectado';
@@ -106,7 +109,7 @@ export class Maquina extends EventTarget {
     this.jobRunning = false; this.jobStarted = false; this.queue = [];
     this.positionKnown = false;
     this._emit('posicion', { texto: 'Posición DESCONOCIDA tras STOP/DISABLE; recalibrar origen' });
-    if (habiaBraille) this._emit('trabajo', { tipo: 'braille', fase: 'fallo' });
+    if (habiaBraille) { this._marcarInterrupcion(); this._emit('trabajo', { tipo: this.trabajoTipo, fase: 'fallo' }); }
     if (habiaDibujo) this._emit('trabajo', { tipo: 'dibujo', fase: 'fallo' });
     if (!this.transporte) { this._estado('FPGA no conectada: corta la alimentación externa si hace falta'); this._cambio(); return; }
     this.rxBuf = [];
@@ -220,6 +223,21 @@ export class Maquina extends EventTarget {
     return this.send(this.positionKnown ? CMD.MOVE : CMD.JOG, x, y, 0, c.velocidad_jog);
   }
 
+  /** V45: movimiento relativo en mm con X e Y JUNTOS en una sola orden (igual que los botones diagonales). */
+  moverMm(dxMm, dyMm, tag = 'ia_jog') {
+    if (this.impresionBraille || this.jobRunning || this.dibujoActivo || this.pending !== null) throw new Error('Espera a que termine el trabajo o la orden pendiente.');
+    if (!this.transporte) throw new Error('Conecta la FPGA antes de mover.');
+    if (!this.positionKnown) throw new Error('Primero fija el origen (0,0): sin referencia no puedo validar los límites.');
+    if (!this.motoresHabilitados) throw new Error('Habilita los motores X/Y primero.');
+    const c = this.cfg();
+    const dx = halfAway(dxMm * c.spm_x), dy = halfAway(dyMm * c.spm_y);
+    if (!dx && !dy) throw new Error('El movimiento es menor que un micropaso.');
+    if (Math.abs(dx) > 32767 || Math.abs(dy) > 32767) throw new Error('Movimiento demasiado grande para una orden.');
+    this.validarDestino(this.posX + dx, this.posY + dy);
+    if (!this.send(CMD.MOVE, dx, dy, 0, c.velocidad_jog, tag)) throw new Error('No se pudo enviar la orden de movimiento.');
+    return [dx, dy];
+  }
+
   volverOrigen() {
     if (!this.positionKnown) throw new Error('No se conoce (0,0). Necesitas una referencia válida; no hay homing.');
     if (!this.transporte || this.pending || this.jobRunning || this.impresionBraille) throw new Error('Conecta y espera a que termine la orden o el trabajo.');
@@ -294,20 +312,63 @@ export class Maquina extends EventTarget {
     return null;
   }
 
-  iniciarBraille(plan) {
+  /** V32: imprime un documento hoja por hoja, con pausa para cambiar el papel entre hojas. */
+  iniciarDocumento(paginas, desde = 0) {
+    if (!paginas?.length) throw new Error('No hay hojas que imprimir.');
+    if (!(desde >= 0 && desde < paginas.length)) throw new Error('Hoja fuera del documento.');
+    const motivo = this.motivoNoImprimir();
+    if (motivo) throw new Error(motivo);
+    this.paginas = paginas; this.hojaActual = desde; this.esperandoHoja = false; this.hojaInterrumpida = null;
+    this.iniciarBraille(paginas[desde]);
+  }
+
+  /** Tras cambiar el papel: sigue con la hoja pendiente (botón Imprimir o B3). */
+  continuarDocumento() {
+    if (!this.esperandoHoja) throw new Error('No hay ninguna hoja pendiente.');
+    const motivo = this.motivoNoImprimir();
+    if (motivo) throw new Error(motivo);
+    this._emit('hoja', { fase: 'reanudar', hoja: this.hojaActual, total: this.paginas.length });
+    this.esperandoHoja = false;
+    this.iniciarBraille(this.paginas[this.hojaActual]);
+  }
+
+  cancelarDocumento() { this.paginas = []; this.hojaActual = 0; this.esperandoHoja = false; this.hojaInterrumpida = null; this._cambio(); }
+
+  _marcarInterrupcion() {
+    if (this.trabajoTipo === 'braille' && this.paginas.length > 1) this.hojaInterrumpida = this.hojaActual;
+    this.esperandoHoja = false;
+  }
+
+  /** Dibujo en relieve: mismos golpes de punzón que el Braille. `puntos` en mm físicos [[x, y], ...]. */
+  iniciarRelieve(puntos) {
+    if (this.impresionBraille) return;
+    if (this.esperandoHoja) throw new Error('Hay un documento Braille a medio imprimir. Termínalo o cancélalo antes del relieve.');
+    const motivo = this.motivoNoImprimir();
+    if (motivo) throw new Error(motivo);
+    if (this.posX || this.posY) throw new Error('Regresa al origen físico (0,0) antes de imprimir el relieve.');
+    if (!puntos?.length) throw new Error('El dibujo no genera puntos de relieve.');
+    const plan = { celdas: [], puntos: puntos.map(([x, y], i) => ({ x, y, linea: 0, columna: i, numero: 0 })), vista_unicode: '', filas: 1, columnas: puntos.length };
+    this.iniciarBraille(plan, 'relieve', true);
+  }
+
+  iniciarBraille(plan, tipo = 'braille', sinDuplicados = false) {
     if (this.impresionBraille) return;
     const motivo = this.motivoNoImprimir();
     if (motivo) throw new Error(motivo);
     const c = this.cfg();
     this.validarPlan(plan);
-    const trabajo = plan.puntos.map((p) => [halfAway(p.x * c.spm_x), halfAway(p.y * c.spm_y)]);
+    let trabajo = plan.puntos.map((p) => [halfAway(p.x * c.spm_x), halfAway(p.y * c.spm_y)]);
+    if (sinDuplicados) { const vistos = new Set(); trabajo = trabajo.filter((t) => { const k = t.join(','); if (vistos.has(k)) return false; vistos.add(k); return true; }); }
     if (new Set(trabajo.map((t) => t.join(','))).size !== trabajo.length) throw new Error('La resolución en micropasos/mm es insuficiente: varios puntos coinciden en el mismo micropaso.');
     for (const [x, y] of trabajo) this.validarDestino(x, y);
-    this.plan = plan; this.trabajoBraille = trabajo;
+    this.plan = plan; this.trabajoBraille = trabajo; this.trabajoTipo = tipo;
+    if (tipo !== 'braille') { this.paginas = []; this.esperandoHoja = false; }
     this._cancelarEsperasBraille();
     this.impresionBraille = true; this.pasoBraille = 0; this.brailleRegresando = false;
-    this._braille('Iniciando secuencia Braille (solo X/Y + punzón)...');
-    this._emit('trabajo', { tipo: 'braille', fase: 'inicio', total: trabajo.length });
+    const n = this.paginas.length;
+    this._braille(tipo === 'relieve' ? `Iniciando dibujo en relieve: ${trabajo.length} puntos (solo X/Y + punzón)...`
+      : n > 1 ? `Imprimiendo hoja ${this.hojaActual + 1} de ${n} (solo X/Y + punzón)...` : 'Iniciando secuencia Braille (solo X/Y + punzón)...');
+    this._emit('trabajo', { tipo, fase: 'inicio', total: trabajo.length, hoja: this.hojaActual, hojas: n });
     this._brailleNext();
   }
 
@@ -323,15 +384,27 @@ export class Maquina extends EventTarget {
         return;
       }
       this.impresionBraille = false;
-      this._braille(`Finalizados ${this.pasoBraille} puntos; retorno a origen completado.`, 'exito');
-      this._emit('trabajo', { tipo: 'braille', fase: 'fin_ok', total });
+      if (this.trabajoTipo === 'braille' && this.paginas.length > 1 && this.hojaActual + 1 < this.paginas.length) {
+        // Fin de una hoja intermedia: pausa hasta que el usuario cambie el papel.
+        this.hojaActual++; this.esperandoHoja = true;
+        this._braille(`Hoja ${this.hojaActual} de ${this.paginas.length} terminada. Coloca la hoja ${this.hojaActual + 1} con su esquina en el origen y pulsa Imprimir (o B3).`, 'exito');
+        this.log(`Braille: cambio de hoja (${this.hojaActual}/${this.paginas.length}).`);
+        this._emit('hoja', { fase: 'cambio', hoja: this.hojaActual, total: this.paginas.length });
+        this._cambio();
+        return;
+      }
+      const hojas = this.paginas.length;
+      this._braille(this.trabajoTipo === 'relieve' ? `Finalizados ${this.pasoBraille} puntos de relieve; regresó a (0,0).`
+        : `Finalizados ${this.pasoBraille} puntos; retorno a origen completado.${hojas > 1 ? ` Documento completo: ${hojas} hojas.` : ''}`, 'exito');
+      if (this.trabajoTipo === 'braille') { this.paginas = []; this.hojaActual = 0; this.hojaInterrumpida = null; }
+      this._emit('trabajo', { tipo: this.trabajoTipo, fase: 'fin_ok', total, hojas });
       this._cambio();
       return;
     }
     const [dx0, dy0] = this.trabajoBraille[this.pasoBraille];
     const dx = dx0 - this.posX, dy = dy0 - this.posY;
     this._braille(`Punto ${this.pasoBraille + 1} de ${total}. Destino X=${dx0}, Y=${dy0} micropasos.`);
-    this._emit('progreso', { tipo: 'braille', actual: this.pasoBraille, total });
+    this._emit('progreso', { tipo: this.trabajoTipo, actual: this.pasoBraille, total });
     if (dx || dy) {
       if (Math.abs(dx) > 32000 || Math.abs(dy) > 32000) return this._brailleFail('Desplazamiento excesivo; hace falta dividirlo en varios tramos.');
       if (!this.send(CMD.MOVE, dx, dy, 0, this.cfg().velocidad_braille, 'braille_move')) this._brailleFail('No se pudo enviar el movimiento');
@@ -369,7 +442,7 @@ export class Maquina extends EventTarget {
       this.pasoBraille++;
       const espera = this.cfg().recuperacion_punzon;
       this._braille(`Punto ${this.pasoBraille} de ${this.trabajoBraille.length}: esperando retracción ${espera} ms antes de mover X/Y...`);
-      this._emit('progreso', { tipo: 'braille', actual: this.pasoBraille, total: this.trabajoBraille.length });
+      this._emit('progreso', { tipo: this.trabajoTipo, actual: this.pasoBraille, total: this.trabajoBraille.length });
       this._recuperacion = setTimeout(() => { this._recuperacion = null; this._brailleNext(); }, espera);
     }
     if (tag === 'braille_prueba_punzon') this._emit('punzon', { texto: 'FPGA confirmó fin del pulso. Comprueba retracción física y temperatura antes de repetir.', nivel: 'exito' });
@@ -380,9 +453,10 @@ export class Maquina extends EventTarget {
     const estaba = this.impresionBraille;
     this.impresionBraille = false; this.brailleRegresando = false; this.positionKnown = false;
     this._emit('posicion', { texto: 'Posición NO REFERENCIADA después del error' });
-    this._braille('IMPRESIÓN DETENIDA: ' + texto, 'error');
+    if (estaba) this._marcarInterrupcion();
+    this._braille((this.trabajoTipo === 'relieve' ? 'DIBUJO EN RELIEVE DETENIDO: ' : 'IMPRESIÓN DETENIDA: ') + texto, 'error');
     this.log('Braille: ' + texto, 'error');
-    if (estaba) this._emit('trabajo', { tipo: 'braille', fase: 'fallo' });
+    if (estaba) this._emit('trabajo', { tipo: this.trabajoTipo, fase: 'fallo' });
     this._cambio();
   }
 
